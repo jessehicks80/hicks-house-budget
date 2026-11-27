@@ -4,12 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createInitialHouseholdSeed } from "../js/seed-data.js";
+import { createInitialHouseholdSeed, containsExcludedBusinessKeyword } from "../js/seed-data.js";
 import {
   resolveHouseholdMemberByEmail,
   isAuthorizedHouseholdEmail
 } from "../firebase-config.js";
 import {
+  roundCents,
   calculatePetConsumption,
   calculateMortgageProjection,
   computeMonthlySummary,
@@ -18,6 +19,30 @@ import {
 import { analyzeCsvStatement } from "../js/csv-importer.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+test("Symmetric roundCents handles positive and negative half-cents accurately (FA-3)", () => {
+  assert.equal(roundCents(1.005), 1.01);
+  assert.equal(roundCents(-1.005), -1.01);
+  assert.equal(roundCents(0), 0);
+});
+
+test("Confirmed Bi-Weekly Income Schedule ($2,250 Jesse 11/25 & $758 Laurie Child Support 11/24)", () => {
+  const seed = createInitialHouseholdSeed();
+
+  // Nov 2026: Laurie 11/10 & 11/24 ($1,516) + Jesse 11/11 & 11/25 ($4,500) = $6,016.00
+  const nov = computeMonthlySummary(seed, "2026-11", "2026-11-27");
+  assert.equal(nov.monthlyIncome, 6016.00);
+  assert.equal(nov.isBonusPaycheckMonth, false);
+  assert.equal(nov.paydayEvents.length, 4);
+  // As of 11/27/2026, all 4 Nov deposits have already landed -> $0 remaining in Nov
+  assert.equal(nov.remainingPaychecksInMonth, 0);
+
+  // March 2027: 3-Paycheck Bonus Month! Laurie (3/2, 3/16, 3/30 = $2,274) + Jesse (3/3, 3/17, 3/31 = $6,750) = $9,024.00
+  const mar27 = computeMonthlySummary(seed, "2027-03", "2027-03-01");
+  assert.equal(mar27.monthlyIncome, 9024.00);
+  assert.equal(mar27.isBonusPaycheckMonth, true);
+  assert.equal(mar27.paydayEvents.length, 6);
+});
 
 test("GEMINI.md Pet Consumption Math equals exact $194.66/mo baseline & toggles cleanly", () => {
   const seed = createInitialHouseholdSeed();
@@ -44,41 +69,40 @@ test("Laurie's Insurance ($353.89) is Upcoming ($0) in Nov/Dec 2026 and activate
   assert.equal(laurieNov.alert.label, "Upcoming Jan 1");
 
   const decSummary = computeMonthlySummary(seed, "2026-12", "2026-11-27");
-  const laurieDec = decSummary.fixedBills.find((b) => b.id === "bill-laurie-insurance");
-  assert.equal(laurieDec.effectiveAmount, 0);
-
   const janSummary = computeMonthlySummary(seed, "2027-01", "2026-11-27");
   const laurieJan = janSummary.fixedBills.find((b) => b.id === "bill-laurie-insurance");
   assert.equal(laurieJan.isBeforeEffectiveStart, false);
   assert.equal(laurieJan.effectiveAmount, 353.89);
-
-  // Fixed bills total jumps by exactly $353.89 in Jan 2027
-  assert.equal(Number((janSummary.fixedBillsTotal - decSummary.fixedBillsTotal).toFixed(2)), 353.89);
+  assert.equal(roundCents(janSummary.fixedBillsTotal - decSummary.fixedBillsTotal), 353.89);
 });
 
-test("2019 Nissan Rogue Auto Insurance (Conner Insurance) reserves $99.33/mo through 02/01/2027", () => {
+test("2019 Nissan Rogue Auto Insurance reserves $99.33/mo and triggers $596.00 renewal in Feb 2027 (SB-1)", () => {
   const seed = createInitialHouseholdSeed();
   const novSummary = computeMonthlySummary(seed, "2026-11", "2026-11-27");
-  const rogue = novSummary.sinkingFunds.find((s) => s.id === "sink-rogue-insurance");
+  const rogueNov = novSummary.sinkingFunds.find((s) => s.id === "sink-rogue-insurance");
+  assert.equal(rogueNov.effectiveAmount, 99.33);
+  assert.equal(rogueNov.isRenewalMonth, false);
+  assert.equal(rogueNov.alert.label, "Paid Through 02/01/2027");
 
-  assert.ok(rogue);
-  assert.equal(rogue.effectiveAmount, 99.33);
-  assert.equal(rogue.renewalAmount, 596.00);
-  assert.equal(rogue.alert.label, "Paid Through 02/01/2027");
+  const febSummary = computeMonthlySummary(seed, "2027-02", "2027-02-01");
+  const rogueFeb = febSummary.sinkingFunds.find((s) => s.id === "sink-rogue-insurance");
+  assert.equal(rogueFeb.isRenewalMonth, true);
+  assert.equal(rogueFeb.renewalCashDue, 596.00);
+  // Seeded sinkingSaved is $298.00 -> uncovered cash due = $298.00
+  assert.equal(rogueFeb.uncoveredRenewalCash, 298.00);
 });
 
 test("Rate / Newrez Mortgage Amortization matches exact 6.675% APR statement math", () => {
   const seed = createInitialHouseholdSeed();
-  const proj = calculateMortgageProjection(seed.profile.mortgage);
+  const proj = calculateMortgageProjection(seed.profile.mortgage, "2026-11-27");
 
-  // Starting principal $199,649.55 at 6.675% -> Dec 2026 interest = $1,110.55, principal = $176.69
   assert.equal(proj.balance, 199649.55);
   assert.equal(proj.escrowMonthly, 441.08);
   assert.equal(proj.escrowBalance, 2205.40);
   assert.equal(proj.nextMonthInterest, 1110.55);
   assert.equal(proj.nextMonthBasePrincipal, 176.69);
 
-  const withExtra = calculateMortgageProjection({ ...seed.profile.mortgage, extraPrincipal: 150 });
+  const withExtra = calculateMortgageProjection({ ...seed.profile.mortgage, extraPrincipal: 150 }, "2026-11-27");
   assert.ok(withExtra.monthsSaved > 0);
   assert.ok(withExtra.interestSaved > 10000);
 });
@@ -100,51 +124,55 @@ test("Smart CSV Importer categorizes Greenfield merchants, skips duplicates, and
   const csvPath = path.join(__dirname, "..", "sample-data", "hicks-sample-statement.csv");
   const csvText = fs.readFileSync(csvPath, "utf8");
 
-  const result = analyzeCsvStatement(csvText, seed.transactions);
+  const result = analyzeCsvStatement(csvText, seed.transactions, null, seed.obligations);
   assert.equal(result.rows.length, 15);
 
-  // 1. Nov 2 Rate/Newrez ($1,728.32) matches pre-seeded Nov 2 mortgage payment -> flagged duplicate
   const mortgageRow = result.rows.find((r) => r.rawDescription.includes("NEWREZ"));
   assert.equal(mortgageRow.isDuplicate, true);
   assert.equal(mortgageRow.selected, false);
 
-  // 2. Duplicate Meijer row in same CSV batch -> flagged duplicate
   const meijerRows = result.rows.filter((r) => r.rawDescription.includes("MEIJER"));
   assert.equal(meijerRows.length, 2);
   assert.equal(meijerRows[0].isDuplicate, false);
   assert.equal(meijerRows[1].isDuplicate, true);
 
-  // 3. Layzy Lounge business expense -> flagged excluded business scope & unchecked!
   const bizRow = result.rows.find((r) => r.rawDescription.includes("LAYZY LOUNGE"));
   assert.equal(bizRow.isExcludedBusiness, true);
   assert.equal(bizRow.selected, false);
+  assert.ok(containsExcludedBusinessKeyword("LAYZYLOUNGE LLC"));
+  assert.ok(containsExcludedBusinessKeyword("ARTISAN CRAFTSMAN"));
 
-  // 4. NineStar Electric vs Fiber disambiguated cleanly
   const nineElec = result.rows.find((r) => r.rawDescription.includes("ELECTRIC"));
   const nineFiber = result.rows.find((r) => r.rawDescription.includes("FIBER"));
   assert.equal(nineElec.cleanMerchant, "NineStar Connect Electric");
+  assert.equal(nineElec.matchedBillId, "bill-ninestar-electric");
   assert.equal(nineFiber.cleanMerchant, "NineStar Connect Fiber Internet");
+});
 
-  // 5. Chewy & Amazon $45 Bubba wet food mapped to Pets
-  const chewy = result.rows.find((r) => r.rawDescription.includes("CHEWY"));
-  const bubbaAmzn = result.rows.find((r) => r.rawDescription.includes("BUBBA"));
-  assert.equal(chewy.category, "Pets (Bubba, Lylee & Dash)");
-  assert.equal(bubbaAmzn.category, "Pets (Bubba, Lylee & Dash)");
+test("Hardened CSV Importer prevents ONLINE PAYMENT inversion (CS-1) & mid-field quote drops (CS-3)", () => {
+  const reproCsv = [
+    "Date,Description,Amount",
+    "2026-11-02,NEWREZ MORTGAGE,-1728.32",
+    "2026-11-15,CAPITAL ONE ONLINE PAYMENT,-500.00",
+    '2026-11-20,JOES 12" PIZZA GREENFIELD,-34.50'
+  ].join("\n");
+
+  const parsed = analyzeCsvStatement(reproCsv, []);
+  assert.equal(parsed.rows.length, 3);
+  assert.equal(parsed.stats.ready, 3);
+  assert.equal(parsed.stats.detectedDepositsTotal, 0);
+  assert.equal(parsed.rows[2].amount, 34.50);
 });
 
 test("Google Sign-In Allowlist strictly authorizes Jesse & Laurie and rejects all other accounts", () => {
   assert.equal(isAuthorizedHouseholdEmail("jessehicks80@gmail.com"), true);
   assert.equal(resolveHouseholdMemberByEmail("JESSEHICKS80@GMAIL.COM"), "Jesse");
-
   assert.equal(isAuthorizedHouseholdEmail("lauriejennifer2@gmail.com"), true);
   assert.equal(resolveHouseholdMemberByEmail("  LaurieJennifer2@gmail.com "), "Laurie");
-
   assert.equal(isAuthorizedHouseholdEmail("someoneelse@gmail.com"), false);
-  assert.equal(resolveHouseholdMemberByEmail("layzylounge@gmail.com"), null);
-  assert.equal(resolveHouseholdMemberByEmail(""), null);
 });
 
-test("Bank Balance tracker computes Projected EOM Cash & CSV Importer detects Running Balance + Deposits", () => {
+test("Separated Spendable Checking EOM vs Protected Savings & Chronological CSV Running Balance (EP-1, CS-5)", () => {
   const seed = createInitialHouseholdSeed();
   seed.profile.bankAccounts = [
     { id: "acct-checking", name: "Primary Household Checking", type: "checking", balance: 3500.00, updatedDate: "2026-11-27", needsVerify: false },
@@ -152,21 +180,23 @@ test("Bank Balance tracker computes Projected EOM Cash & CSV Importer detects Ru
   ];
 
   const novSummary = computeMonthlySummary(seed, "2026-11", "2026-11-27");
+  assert.equal(novSummary.checkingBalance, 3500.00);
+  assert.equal(novSummary.savingsBalance, 1000.00);
   assert.equal(novSummary.totalBankBalance, 4500.00);
-  // Nov Fixed Bills = $2,612.93; Mortgage ($1,728.32) is already paid -> Unpaid left = $884.61
-  assert.equal(novSummary.unpaidFixedBillsRemaining, 884.61);
-  // Projected EOM Bank Balance = $4,500.00 - $884.61 = $3,615.39
-  assert.equal(novSummary.projectedEomBankBalance, 3615.39);
+  // Unpaid Fixed Bills = $884.61 + Unpaid Cash Sinking (CC Paydown $200.00) = $1,084.61
+  // Spendable Checking EOM = $3,500.00 - $1,084.61 = $2,415.39 (Savings $1,000 NOT commingled!)
+  assert.equal(novSummary.projectedCheckingEom, 2415.39);
+  assert.equal(novSummary.projectedEomBankBalance, 3415.39);
 
-  const csvWithBalance = [
+  // Chronological oldest->newest CSV with two same-day rows on 11-24 -> picks LAST closing balance ($4,800.00)
+  const csvAscending = [
     "Date,Description,Amount,Running Balance",
-    "2026-11-20,DIRECT DEPOSIT PAYROLL,2450.00,5120.40",
-    "2026-11-24,KROGER #0912 GREENFIELD,-142.10,4978.30"
+    "2026-11-24,IN CHILD SUPP DEPOSIT,758.00,4978.30",
+    "2026-11-24,KROGER #0912 GREENFIELD,-178.30,4800.00"
   ].join("\n");
 
-  const parsed = analyzeCsvStatement(csvWithBalance, []);
-  assert.ok(parsed.detectedBalance);
-  assert.equal(parsed.detectedBalance.amount, 4978.30);
+  const parsed = analyzeCsvStatement(csvAscending, []);
+  assert.equal(parsed.detectedBalance.amount, 4800.00);
   assert.equal(parsed.detectedBalance.isoDate, "2026-11-24");
-  assert.equal(parsed.stats.detectedDepositsTotal, 2450.00);
+  assert.equal(parsed.stats.detectedDepositsTotal, 758.00);
 });

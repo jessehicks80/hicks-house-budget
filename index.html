@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#1C1714" id="meta-theme-color" />
-  <meta name="description" content="Hicks Household Financial Command Center — Real-time unified budget, recurring bill calendar, mortgage & sinking fund tracker for Jesse & Laurie Hicks." />
+  <meta name="description" content="Hicks Household Financial Command Center — Real-time unified budget, recurring bill calendar, payday schedule, mortgage & sinking fund tracker for Jesse & Laurie Hicks." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Hicks Budget" />
@@ -13,6 +13,19 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon-192.svg" />
   <link rel="apple-touch-icon" href="./assets/icon-192.svg" />
+
+  <!-- Synchronous Theme Boot (Prevents FOUC on Daylight / Slate / CRT Themes) -->
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("hicks_active_theme") || "lofi-cozy";
+        document.documentElement.setAttribute("data-theme", saved);
+        var colors = { "lofi-cozy": "#1C1714", "sage-sand": "#F3EEE3", "crt-retro": "#0B100D", "midnight-slate": "#0F172A" };
+        var meta = document.getElementById("meta-theme-color");
+        if (meta && colors[saved]) meta.setAttribute("content", colors[saved]);
+      } catch (e) {}
+    })();
+  </script>
 
   <link rel="stylesheet" href="./css/themes.css" />
   <link rel="stylesheet" href="./css/app.css" />
@@ -37,20 +50,20 @@
           <button type="button" id="btn-next-month" title="Next Month" aria-label="Next Month">▶</button>
         </div>
 
-        <!-- 1-Click Theme Cycler (GEMINI.md Section 3) -->
+        <!-- 1-Click Theme Cycler (Device-Local per Spouse) -->
         <button type="button" class="btn tap-target" id="btn-theme-cycler" title="1-Click Cycle Theme Palette">
           <span id="theme-cycler-icon"></span>
           <span id="theme-cycler-label">Lo-Fi Cozy</span>
         </button>
 
         <!-- Sync Mode & Migration Status -->
-        <button type="button" class="btn tap-target" id="btn-sync-status" title="Firebase Real-Time Sync & Local Fallback">
+        <button type="button" class="btn tap-target" id="btn-sync-status" title="Google Sign-In & Real-Time Cloud Sync">
           <span id="sync-status-icon"></span>
-          <span id="sync-status-label">Local Mode</span>
+          <span id="sync-status-label">Sign in with Google</span>
         </button>
 
-        <!-- Primary Quick-Add Receipt Button -->
-        <button type="button" class="btn btn-primary tap-target" id="btn-open-quick-add">
+        <!-- Primary Quick-Add Receipt Button (Desktop; Mobile uses Bottom FAB) -->
+        <button type="button" class="btn btn-primary tap-target desktop-only-cta" id="btn-open-quick-add">
           <span id="quick-add-btn-icon"></span>
           <span>Quick-Add</span>
         </button>
@@ -60,29 +73,29 @@
 
   <!-- Main Workspace -->
   <main class="app-container">
-    <!-- Top 5 Summary KPI Cards -->
+    <!-- Top 6 Summary KPI Cards -->
     <section class="kpi-grid" id="kpi-summary-grid" aria-label="Monthly Financial Summary"></section>
 
     <!-- Desktop Section Switcher -->
-    <nav class="desktop-tabs" aria-label="Primary Views">
-      <button type="button" class="tab-btn active" data-tab="dashboard" id="tab-btn-dashboard"></button>
-      <button type="button" class="tab-btn" data-tab="bills" id="tab-btn-bills"></button>
-      <button type="button" class="tab-btn" data-tab="transactions" id="tab-btn-transactions"></button>
-      <button type="button" class="tab-btn" data-tab="importer" id="tab-btn-importer"></button>
+    <nav class="desktop-tabs" role="tablist" aria-label="Primary Views">
+      <button type="button" role="tab" aria-selected="true" class="tab-btn active" data-tab="dashboard" id="tab-btn-dashboard"></button>
+      <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="bills" id="tab-btn-bills"></button>
+      <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="transactions" id="tab-btn-transactions"></button>
+      <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab="importer" id="tab-btn-importer"></button>
     </nav>
 
     <!-- Dynamic View Panels -->
-    <section id="view-dashboard"></section>
-    <section id="view-bills" class="hidden"></section>
-    <section id="view-transactions" class="hidden"></section>
-    <section id="view-importer" class="hidden"></section>
+    <section id="view-dashboard" role="tabpanel"></section>
+    <section id="view-bills" role="tabpanel" class="hidden"></section>
+    <section id="view-transactions" role="tabpanel" class="hidden"></section>
+    <section id="view-importer" role="tabpanel" class="hidden"></section>
   </main>
 
   <!-- Mobile-First Bottom Bar (Galaxy S25 Ultra & Laurie's Phone) -->
   <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
     <button type="button" class="mobile-nav-item active" data-tab="dashboard" id="mnav-dashboard"></button>
     <button type="button" class="mobile-nav-item" data-tab="bills" id="mnav-bills"></button>
-    <button type="button" class="mobile-nav-item mobile-nav-fab" id="mnav-quick-add"></button>
+    <button type="button" class="mobile-nav-item mobile-nav-fab" id="mnav-quick-add" aria-label="Quick-Add Household Receipt"></button>
     <button type="button" class="mobile-nav-item" data-tab="transactions" id="mnav-transactions"></button>
     <button type="button" class="mobile-nav-item" data-tab="importer" id="mnav-importer"></button>
   </nav>

@@ -1,24 +1,44 @@
 rules_version = '2';
 
-// Hicks Household Financial Command Center — Firestore Security Rules (Google Sign-In Allowlist)
-// Restricts all reads and writes strictly to Jesse & Laurie's verified Google accounts.
+// Hicks Household Financial Command Center — Hardened Firestore Security Rules
+// Pins householdId, normalizes email case via .lower(), and validates document maps.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function isAuthorizedHicksMember() {
       return request.auth != null
+        && request.auth.token.email != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email in [
+        && request.auth.token.email.lower() in [
           'jessehicks80@gmail.com',
           'lauriejennifer2@gmail.com'
         ];
     }
 
+    function isValidPayload() {
+      return request.resource.data is map
+        && request.resource.data.size() <= 50;
+    }
+
     match /households/{householdId} {
-      allow read, write: if isAuthorizedHicksMember();
+      allow read: if isAuthorizedHicksMember()
+        && householdId == 'hicks-household-greenfield';
+      allow create, update: if isAuthorizedHicksMember()
+        && householdId == 'hicks-household-greenfield'
+        && isValidPayload();
+      allow delete: if false;
 
       match /{subcollection}/{docId} {
-        allow read, write: if isAuthorizedHicksMember();
+        allow read: if isAuthorizedHicksMember()
+          && householdId == 'hicks-household-greenfield'
+          && subcollection in ['obligations', 'billStatuses', 'transactions'];
+        allow create, update: if isAuthorizedHicksMember()
+          && householdId == 'hicks-household-greenfield'
+          && subcollection in ['obligations', 'billStatuses', 'transactions']
+          && isValidPayload();
+        allow delete: if isAuthorizedHicksMember()
+          && householdId == 'hicks-household-greenfield'
+          && subcollection in ['obligations', 'billStatuses', 'transactions'];
       }
     }
 

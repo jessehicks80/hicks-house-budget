@@ -1,13 +1,58 @@
 /**
  * Reactive Household State Store
- * Coordinates UI state (`selectedMonth`, `activeTab`), domain mutations,
- * mortgage balance updates, CenterPoint email bill updates, and Firestore/Local persistence.
+ * - Auto-upgrades legacy placeholder income streams to Jesse ($2,250 bi-weekly 11/25) & Laurie ($758 bi-weekly 11/24)
+ * - Atomic reversible bill-pay deltas (mortgage principal/escrow & sinking funds revert cleanly on Undo or Delete!)
+ * - Auto-reconciles CSV-imported bills into `billStatuses`, supports Edit Transaction, Undo Delete, & JSON Backup/Restore
  */
 
-import { createInitialHouseholdSeed, createDefaultBankAccounts } from "./seed-data.js";
-import { computeMonthlySummary, roundCents } from "./scheduler.js";
+import {
+  createInitialHouseholdSeed,
+  createDefaultBankAccounts,
+  createConfirmedIncomeStreams,
+  containsExcludedBusinessKeyword
+} from "./seed-data.js";
+import { computeMonthlySummary, roundCents, shiftMonthKey } from "./scheduler.js";
 import { buildTransactionFingerprint } from "./csv-importer.js";
 import { HouseholdSyncAdapter } from "./sync-adapter.js";
+
+function upgradeHouseholdDataSchema(incoming) {
+  let didUpgradeIncome = false;
+  if (!incoming || !incoming.profile) return { state: createInitialHouseholdSeed(), didUpgradeIncome: false };
+
+  if (!Array.isArray(incoming.profile.bankAccounts)) {
+    incoming.profile.bankAccounts = createDefaultBankAccounts();
+  }
+  if (!incoming.profile.settings) {
+    incoming.profile.settings = { bubbaFoodMode: "run_rate", primeBillingMode: "monthly", costcoTier: "gold", incomeSchemaVersion: 2 };
+  }
+
+  // Upgrade legacy v1 unverified placeholder income ($4,100 / $2,700) to confirmed bi-weekly streams!
+  const streams = incoming.profile.incomeStreams || [];
+  const isLegacyUnverified =
+    incoming.profile.settings.incomeSchemaVersion !== 2 &&
+    (streams.length === 0 || streams.every((s) => s.needsVerify || !s.anchorDate));
+
+  if (isLegacyUnverified) {
+    incoming.profile.incomeStreams = createConfirmedIncomeStreams();
+    incoming.profile.settings.incomeSchemaVersion = 2;
+    didUpgradeIncome = true;
+  }
+
+  // Ensure new `matchKeywords` & `isCashOutflowSinking` metadata are present on seeded obligations
+  const seedObs = new Map(createInitialHouseholdSeed().obligations.map((o) => [o.id, o]));
+  incoming.obligations = (incoming.obligations || []).map((ob) => {
+    const ref = seedObs.get(ob.id);
+    if (!ref) return ob;
+    return {
+      ...ref,
+      ...ob,
+      matchKeywords: ob.matchKeywords || ref.matchKeywords,
+      isCashOutflowSinking: ob.isCashOutflowSinking ?? ref.isCashOutflowSinking
+    };
+  });
+
+  return { state: incoming, didUpgradeIncome };
+}
 
 export class HouseholdStore {
   constructor(todayIso = null) {
@@ -17,18 +62,24 @@ export class HouseholdStore {
       `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
     this.todayIso = localToday;
-    this.selectedMonth = localToday.slice(0, 7); // e.g., '2026-11'
-    this.activeTab = "dashboard"; // 'dashboard' | 'bills' | 'transactions' | 'importer'
+    this.selectedMonth = localToday.slice(0, 7);
+    this.activeTab = "dashboard";
     this.data = createInitialHouseholdSeed();
     this.syncStatus = { mode: "local", configured: false };
+    this.lastDeletedTransaction = null;
     this.listeners = new Set();
 
     this.adapter = new HouseholdSyncAdapter(
       (incomingData) => {
-        if (incomingData?.profile && !Array.isArray(incomingData.profile.bankAccounts)) {
-          incomingData.profile.bankAccounts = createDefaultBankAccounts();
+        const { state, didUpgradeIncome } = upgradeHouseholdDataSchema(incomingData);
+        this.data = state;
+        if (didUpgradeIncome) {
+          this.adapter.persistStateChange(this.data, {
+            type: "profileField",
+            field: "incomeStreams",
+            value: this.data.profile.incomeStreams
+          });
         }
-        this.data = incomingData;
         this._notify();
       },
       (status) => {
@@ -79,12 +130,22 @@ export class HouseholdStore {
   }
 
   async updateSettings(partialSettings) {
+    // Never write device-local UI theme to shared Firestore settings (TH-1 fix)
+    const { theme: _ignoredTheme, ...sharedSettings } = partialSettings;
+    if (Object.keys(sharedSettings).length === 0) {
+      this._notify();
+      return;
+    }
     this.data.profile.settings = {
       ...this.data.profile.settings,
-      ...partialSettings
+      ...sharedSettings
     };
     this.data.profile.updatedAt = new Date().toISOString();
-    await this.adapter.persistStateChange(this.data, { type: "profile" });
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "settings",
+      value: this.data.profile.settings
+    });
     this._notify();
   }
 
@@ -94,9 +155,37 @@ export class HouseholdStore {
       amount: roundCents(s.amount || 0),
       needsVerify: false
     }));
+    this.data.profile.settings = { ...this.data.profile.settings, incomeSchemaVersion: 2 };
     this.data.profile.updatedAt = new Date().toISOString();
-    await this.adapter.persistStateChange(this.data, { type: "profile" });
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "incomeStreams",
+      value: this.data.profile.incomeStreams
+    });
     this._notify();
+  }
+
+  async updateMemberStreamAmount(memberId, newAmount, cadence = null) {
+    const existing = [...(this.data.profile.incomeStreams || [])];
+    const idx = existing.findIndex((s) => s.member === memberId);
+    if (idx !== -1) {
+      existing[idx] = {
+        ...existing[idx],
+        amount: roundCents(newAmount),
+        ...(cadence ? { cadence } : {}),
+        needsVerify: false
+      };
+    } else {
+      existing.push({
+        id: `inc-${memberId.toLowerCase()}`,
+        member: memberId,
+        label: `${memberId} Net Stream`,
+        amount: roundCents(newAmount),
+        cadence: cadence || "monthly",
+        needsVerify: false
+      });
+    }
+    await this.updateIncomeStreams(existing);
   }
 
   async updateBankAccounts(accounts) {
@@ -107,7 +196,11 @@ export class HouseholdStore {
       needsVerify: false
     }));
     this.data.profile.updatedAt = new Date().toISOString();
-    await this.adapter.persistStateChange(this.data, { type: "profile" });
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "bankAccounts",
+      value: this.data.profile.bankAccounts
+    });
     this._notify();
   }
 
@@ -123,22 +216,63 @@ export class HouseholdStore {
     await this.updateBankAccounts(updated);
   }
 
-  async updateMortgage(partialMortgage) {
+  async updateMortgage(partialMortgage, syncBillTotal = false) {
     this.data.profile.mortgage = {
       ...this.data.profile.mortgage,
       ...partialMortgage
     };
     this.data.profile.updatedAt = new Date().toISOString();
-    await this.adapter.persistStateChange(this.data, { type: "profile" });
+
+    const ops = [{ kind: "profileFields" }];
+    if (syncBillTotal && Number.isFinite(Number(this.data.profile.mortgage.monthlyPayment))) {
+      const idx = this.data.obligations.findIndex((o) => o.id === "bill-mortgage");
+      if (idx !== -1) {
+        this.data.obligations[idx] = {
+          ...this.data.obligations[idx],
+          amount: roundCents(this.data.profile.mortgage.monthlyPayment)
+        };
+        ops.push({ kind: "setObligation", item: this.data.obligations[idx] });
+      }
+    }
+
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
     this._notify();
   }
 
   async updateObligation(billId, updates) {
     const idx = this.data.obligations.findIndex((o) => o.id === billId);
     if (idx === -1) return;
+    const prev = this.data.obligations[idx];
+    const cleanAmt = updates.amount !== undefined ? roundCents(updates.amount) : prev.amount;
+
+    // FA-2 fix: propagate modal edits to underlying cadence/pack fields so resolveObligationForMonth respects them!
+    const extraSync = {};
+    if (prev.isBubbaWetFood && updates.amount !== undefined) {
+      if (this.data.profile.settings?.bubbaFoodMode === "per_shipment") {
+        extraSync.perShipmentAmount = cleanAmt;
+        extraSync.packPrice = cleanAmt;
+      } else {
+        extraSync.runRateAmount = cleanAmt;
+      }
+    }
+    if (prev.isPrimeToggleable && updates.annualAmount !== undefined) {
+      extraSync.annualAmount = roundCents(updates.annualAmount);
+    }
+    if (prev.isCostcoToggleable && updates.renewalAmount !== undefined) {
+      const rAmt = roundCents(updates.renewalAmount);
+      if (this.data.profile.settings?.costcoTier === "executive") {
+        extraSync.execAnnualAmount = rAmt;
+      } else {
+        extraSync.goldAnnualAmount = rAmt;
+      }
+      extraSync.renewalAmount = rAmt;
+    }
+
     const updated = {
-      ...this.data.obligations[idx],
-      ...updates
+      ...prev,
+      ...updates,
+      ...extraSync,
+      amount: cleanAmt
     };
     this.data.obligations[idx] = updated;
     await this.adapter.persistStateChange(this.data, { type: "obligation", item: updated });
@@ -159,16 +293,65 @@ export class HouseholdStore {
       notes: notes || `Updated from CenterPoint email statement ($${cleanAmt.toFixed(2)})`
     };
     this.data.billStatuses[statusKey] = nextStatus;
-    await this.adapter.persistStateChange(this.data, { type: "billStatus", key: statusKey, item: nextStatus });
 
+    const ops = [{ kind: "setBillStatus", key: statusKey, item: nextStatus }];
     if (updateSeasonalDefault) {
-      await this.updateObligation("bill-centerpoint-gas", { amount: cleanAmt });
+      const idx = this.data.obligations.findIndex((o) => o.id === "bill-centerpoint-gas");
+      if (idx !== -1) {
+        this.data.obligations[idx] = { ...this.data.obligations[idx], amount: cleanAmt };
+        ops.push({ kind: "setObligation", item: this.data.obligations[idx] });
+      }
+    }
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+    this._notify();
+  }
+
+  async _revertPaidBillSideEffects(statusKey, existingStatus, ops) {
+    if (!existingStatus) return;
+    if (existingStatus.appliedPrincipalDelta || existingStatus.appliedEscrowDelta) {
+      const curPrin = Number(this.data.profile.mortgage.principalBalance || 0);
+      const curEsc = Number(this.data.profile.mortgage.escrowBalance || 0);
+      this.data.profile.mortgage = {
+        ...this.data.profile.mortgage,
+        principalBalance: roundCents(curPrin + Number(existingStatus.appliedPrincipalDelta || 0)),
+        escrowBalance: roundCents(Math.max(0, curEsc - Number(existingStatus.appliedEscrowDelta || 0)))
+      };
+      ops.push({ kind: "profileFields" });
+    }
+
+    if (existingStatus.appliedSinkingDelta || existingStatus.previousPaidThrough) {
+      const obIdx = this.data.obligations.findIndex((o) => o.id === existingStatus.billId);
+      if (obIdx !== -1) {
+        const curSaved = Number(this.data.obligations[obIdx].sinkingSaved || 0);
+        this.data.obligations[obIdx] = {
+          ...this.data.obligations[obIdx],
+          sinkingSaved: roundCents(Math.max(0, curSaved - Number(existingStatus.appliedSinkingDelta || 0))),
+          ...(existingStatus.previousPaidThrough ? { paidThrough: existingStatus.previousPaidThrough } : {})
+        };
+        ops.push({ kind: "setObligation", item: this.data.obligations[obIdx] });
+      }
+    }
+
+    const nextStatus =
+      existingStatus.statementOverrideAmount != null
+        ? {
+            monthKey: existingStatus.monthKey,
+            billId: existingStatus.billId,
+            status: "pending",
+            statementOverrideAmount: existingStatus.statementOverrideAmount
+          }
+        : null;
+
+    if (nextStatus) {
+      this.data.billStatuses[statusKey] = nextStatus;
+      ops.push({ kind: "setBillStatus", key: statusKey, item: nextStatus });
     } else {
-      this._notify();
+      delete this.data.billStatuses[statusKey];
+      ops.push({ kind: "deleteBillStatus", key: statusKey });
     }
   }
 
-  async toggleBillPaid(billId, monthKey, paidBy = null, customAmount = null) {
+  async toggleBillPaid(billId, monthKey, paidBy = null, customAmount = null, isPolicyRenewal = false) {
     const effectiveMember = paidBy || this.getDefaultMember();
     const statusKey = `${monthKey}_${billId}`;
     const existing = this.data.billStatuses[statusKey];
@@ -176,28 +359,23 @@ export class HouseholdStore {
     const resolvedBill = [...summary.fixedBills, ...summary.sinkingFunds].find((b) => b.id === billId);
     if (!resolvedBill) return;
 
-    // If already paid -> unmark paid & remove auto-created linked transaction
+    const ops = [];
+
+    // Reversible Undo (SB-2 fix)
     if (existing && existing.status === "paid") {
-      const nextStatus = existing.statementOverrideAmount != null
-        ? { monthKey, billId, status: "pending", statementOverrideAmount: existing.statementOverrideAmount }
-        : null;
-
-      if (nextStatus) {
-        this.data.billStatuses[statusKey] = nextStatus;
-      } else {
-        delete this.data.billStatuses[statusKey];
-      }
-
       if (existing.transactionId) {
         this.data.transactions = this.data.transactions.filter((t) => t.id !== existing.transactionId);
-        await this.adapter.persistStateChange(this.data, { type: "deleteTransaction", id: existing.transactionId });
+        ops.push({ kind: "deleteTransaction", id: existing.transactionId });
       }
-      await this.adapter.persistStateChange(this.data, { type: "billStatus", key: statusKey, item: nextStatus });
+      await this._revertPaidBillSideEffects(statusKey, existing, ops);
+      await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
       this._notify();
       return;
     }
 
-    const payAmount = roundCents(customAmount ?? resolvedBill.effectiveAmount);
+    const payAmount = roundCents(
+      customAmount ?? (isPolicyRenewal && resolvedBill.renewalCashDue > 0 ? resolvedBill.renewalCashDue : resolvedBill.effectiveAmount)
+    );
     const payDate = monthKey === this.todayIso.slice(0, 7) ? this.todayIso : (resolvedBill.dueDateIso || `${monthKey}-01`);
     const txId = `tx-bill-${monthKey}-${billId}-${Date.now()}`;
 
@@ -205,17 +383,63 @@ export class HouseholdStore {
       id: txId,
       date: payDate,
       merchant: resolvedBill.name,
-      description: `${resolvedBill.name} (${monthKey})`,
+      description: isPolicyRenewal ? `${resolvedBill.name} (Policy Renewal ${monthKey})` : `${resolvedBill.name} (${monthKey})`,
       amount: payAmount,
       category: resolvedBill.category,
       loggedBy: effectiveMember,
       loggedByEmail: this.syncStatus?.authUser?.email || null,
       source: "bill_pay",
       linkedBillId: billId,
-      notes: `Marked paid from Recurring Bills Calendar`,
+      notes: isPolicyRenewal ? `Recorded policy renewal payment` : `Marked paid from Recurring Bills Calendar`,
       fingerprint: buildTransactionFingerprint(payDate, payAmount, resolvedBill.name),
       createdAt: new Date().toISOString()
     };
+
+    let appliedPrincipalDelta = 0;
+    let appliedEscrowDelta = 0;
+    let appliedSinkingDelta = 0;
+    let previousPaidThrough = null;
+
+    if (billId === "bill-mortgage" && monthKey > "2026-11") {
+      const mStats = summary.mortgageStats;
+      const curBal = Number(this.data.profile.mortgage.principalBalance || 0);
+      appliedPrincipalDelta = roundCents(Math.min(curBal, mStats.nextMonthTotalPrincipal));
+      appliedEscrowDelta = roundCents(mStats.escrowMonthly);
+      this.data.profile.mortgage = {
+        ...this.data.profile.mortgage,
+        principalBalance: roundCents(curBal - appliedPrincipalDelta),
+        escrowBalance: roundCents(Number(this.data.profile.mortgage.escrowBalance || 0) + appliedEscrowDelta)
+      };
+      ops.push({ kind: "profileFields" });
+    }
+
+    if (resolvedBill.kind === "sinking_fund") {
+      const obIdx = this.data.obligations.findIndex((o) => o.id === billId);
+      if (obIdx !== -1) {
+        const ob = this.data.obligations[obIdx];
+        const curSaved = Number(ob.sinkingSaved || 0);
+        if (isPolicyRenewal) {
+          const drawn = Math.min(curSaved, payAmount);
+          appliedSinkingDelta = -drawn;
+          previousPaidThrough = ob.paidThrough || null;
+          const stepMonths = ob.cadence === "six_month" ? 6 : 12;
+          const nextRenewalMonth = shiftMonthKey((ob.paidThrough || `${monthKey}-01`).slice(0, 7), stepMonths);
+          const daySuffix = (ob.paidThrough || "2027-02-01").slice(8, 10) || "01";
+          this.data.obligations[obIdx] = {
+            ...ob,
+            sinkingSaved: roundCents(curSaved - drawn),
+            paidThrough: `${nextRenewalMonth}-${daySuffix}`
+          };
+        } else {
+          appliedSinkingDelta = payAmount;
+          this.data.obligations[obIdx] = {
+            ...ob,
+            sinkingSaved: roundCents(curSaved + payAmount)
+          };
+        }
+        ops.push({ kind: "setObligation", item: this.data.obligations[obIdx] });
+      }
+    }
 
     const nextStatus = {
       ...(existing || {}),
@@ -225,46 +449,37 @@ export class HouseholdStore {
       paidAmount: payAmount,
       paidAt: payDate,
       paidBy: effectiveMember,
-      transactionId: txId
+      transactionId: txId,
+      appliedPrincipalDelta,
+      appliedEscrowDelta,
+      appliedSinkingDelta,
+      ...(previousPaidThrough ? { previousPaidThrough } : {})
     };
 
     this.data.billStatuses[statusKey] = nextStatus;
     this.data.transactions = [tx, ...this.data.transactions];
 
-    // If marking a future mortgage month paid (beyond Nov 2026 seed), update principal & escrow balances!
-    if (billId === "bill-mortgage" && monthKey > "2026-11") {
-      const mStats = summary.mortgageStats;
-      this.data.profile.mortgage = {
-        ...this.data.profile.mortgage,
-        principalBalance: roundCents(Math.max(0, mStats.balance - mStats.nextMonthTotalPrincipal)),
-        escrowBalance: roundCents(mStats.escrowBalance + mStats.escrowMonthly)
-      };
-      await this.adapter.persistStateChange(this.data, { type: "profile" });
-    }
+    ops.push({ kind: "setBillStatus", key: statusKey, item: nextStatus });
+    ops.push({ kind: "setTransaction", item: tx });
 
-    // If contributing to a sinking fund, increment sinkingSaved!
-    if (resolvedBill.kind === "sinking_fund") {
-      const obIdx = this.data.obligations.findIndex((o) => o.id === billId);
-      if (obIdx !== -1) {
-        const curSaved = Number(this.data.obligations[obIdx].sinkingSaved || 0);
-        this.data.obligations[obIdx] = {
-          ...this.data.obligations[obIdx],
-          sinkingSaved: roundCents(curSaved + payAmount)
-        };
-        await this.adapter.persistStateChange(this.data, { type: "obligation", item: this.data.obligations[obIdx] });
-      }
-    }
-
-    await this.adapter.persistStateChange(this.data, { type: "billStatus", key: statusKey, item: nextStatus });
-    await this.adapter.persistStateChange(this.data, { type: "transaction", item: tx });
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
     this._notify();
   }
 
   async addTransaction(txInput) {
     const amount = roundCents(txInput.amount || 0);
-    if (amount <= 0) return null;
-    const date = txInput.date || this.todayIso;
+    if (amount <= 0) return { error: "Amount must be greater than $0.00" };
+
     const merchant = String(txInput.merchant || "Household Purchase").trim();
+    const notes = String(txInput.notes || "").trim();
+    const bizMatch = containsExcludedBusinessKeyword(`${merchant} ${notes}`);
+    if (bizMatch && !txInput.allowBusinessOverride) {
+      return {
+        error: `Blocked Business Scope ("${bizMatch}") — GEMINI.md restricts this app strictly to unified household finances.`
+      };
+    }
+
+    const date = txInput.date || this.todayIso;
     const resolvedLoggedBy = txInput.loggedBy || this.getDefaultMember();
     const tx = {
       id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -276,7 +491,7 @@ export class HouseholdStore {
       loggedBy: resolvedLoggedBy,
       loggedByEmail: this.syncStatus?.authUser?.email || null,
       source: txInput.source || "quick_add",
-      notes: String(txInput.notes || "").trim(),
+      notes,
       fingerprint: buildTransactionFingerprint(date, amount, merchant),
       createdAt: new Date().toISOString()
     };
@@ -284,46 +499,148 @@ export class HouseholdStore {
     this.data.transactions = [tx, ...this.data.transactions];
     await this.adapter.persistStateChange(this.data, { type: "transaction", item: tx });
     this._notify();
-    return tx;
+    return { transaction: tx };
+  }
+
+  async updateTransaction(txId, updates) {
+    const idx = this.data.transactions.findIndex((t) => t.id === txId);
+    if (idx === -1) return null;
+    const prev = this.data.transactions[idx];
+    const nextDate = updates.date || prev.date;
+    const nextAmt = updates.amount !== undefined ? roundCents(updates.amount) : prev.amount;
+    const nextMerch = updates.merchant !== undefined ? String(updates.merchant).trim() : prev.merchant;
+
+    const updated = {
+      ...prev,
+      ...updates,
+      date: nextDate,
+      amount: nextAmt,
+      merchant: nextMerch,
+      fingerprint: buildTransactionFingerprint(nextDate, nextAmt, nextMerch)
+    };
+    this.data.transactions[idx] = updated;
+    await this.adapter.persistStateChange(this.data, { type: "transaction", item: updated });
+    this._notify();
+    return updated;
   }
 
   async batchImportTransactions(rowsToImport, loggedBy = null) {
     if (!rowsToImport.length) return 0;
     const effectiveMember = loggedBy || this.getDefaultMember();
-    const created = rowsToImport.map((row, idx) => ({
-      id: `tx-csv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      date: row.isoDate,
-      merchant: row.cleanMerchant,
-      description: row.rawDescription,
-      amount: roundCents(row.amount),
-      category: row.category,
-      loggedBy: effectiveMember,
-      loggedByEmail: this.syncStatus?.authUser?.email || null,
-      source: "csv_import",
-      notes: row.notes || "CSV Bank Statement Import",
-      fingerprint: row.fingerprint,
-      createdAt: new Date().toISOString()
-    }));
+    const ops = [];
+    const created = [];
+
+    rowsToImport.forEach((row, idx) => {
+      const txId = `tx-csv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      const tx = {
+        id: txId,
+        date: row.isoDate,
+        merchant: row.cleanMerchant,
+        description: row.rawDescription,
+        amount: roundCents(row.amount),
+        category: row.category,
+        loggedBy: effectiveMember,
+        loggedByEmail: this.syncStatus?.authUser?.email || null,
+        source: "csv_import",
+        linkedBillId: row.matchedBillId || null,
+        notes: row.notes || "CSV Bank Statement Import",
+        fingerprint: row.fingerprint,
+        createdAt: new Date().toISOString()
+      };
+      created.push(tx);
+      ops.push({ kind: "setTransaction", item: tx });
+
+      // Auto-mark matched fixed bill as Paid in billStatuses so EOM never double-subtracts it!
+      if (row.matchedBillId) {
+        const mKey = row.isoDate.slice(0, 7);
+        const sKey = `${mKey}_${row.matchedBillId}`;
+        if (!this.data.billStatuses[sKey] || this.data.billStatuses[sKey].status !== "paid") {
+          const nextStatus = {
+            ...(this.data.billStatuses[sKey] || {}),
+            monthKey: mKey,
+            billId: row.matchedBillId,
+            status: "paid",
+            paidAmount: roundCents(row.amount),
+            paidAt: row.isoDate,
+            paidBy: effectiveMember,
+            transactionId: txId,
+            notes: "Auto-marked Paid via CSV Statement Import"
+          };
+          this.data.billStatuses[sKey] = nextStatus;
+          ops.push({ kind: "setBillStatus", key: sKey, item: nextStatus });
+        }
+      }
+    });
 
     this.data.transactions = [...created, ...this.data.transactions];
-    await this.adapter.persistStateChange(this.data, { type: "batchTransactions", items: created });
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
     this._notify();
     return created.length;
   }
 
   async deleteTransaction(txId) {
+    const target = this.data.transactions.find((t) => t.id === txId);
+    if (!target) return null;
+
+    this.lastDeletedTransaction = target;
     this.data.transactions = this.data.transactions.filter((t) => t.id !== txId);
-    await this.adapter.persistStateChange(this.data, { type: "deleteTransaction", id: txId });
+    const ops = [{ kind: "deleteTransaction", id: txId }];
+
+    // SB-2 fix: if this transaction marked a bill Paid, cleanly revert that billStatus & side effects!
+    for (const [sKey, st] of Object.entries(this.data.billStatuses || {})) {
+      if (st.transactionId === txId) {
+        await this._revertPaidBillSideEffects(sKey, st, ops);
+      }
+    }
+
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+    this._notify();
+    return target;
+  }
+
+  async undoLastDelete() {
+    if (!this.lastDeletedTransaction) return null;
+    const restored = this.lastDeletedTransaction;
+    this.lastDeletedTransaction = null;
+    this.data.transactions = [restored, ...this.data.transactions];
+    await this.adapter.persistStateChange(this.data, { type: "transaction", item: restored });
+    this._notify();
+    return restored;
+  }
+
+  exportBackupJson() {
+    return JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        app: "Hicks Household Financial Command Center",
+        version: "1.2.0",
+        data: this.data
+      },
+      null,
+      2
+    );
+  }
+
+  async importBackupJson(jsonText) {
+    const parsed = JSON.parse(jsonText);
+    const payload = parsed?.data && parsed.data.profile ? parsed.data : parsed;
+    if (!payload?.profile || !Array.isArray(payload?.obligations)) {
+      throw new Error("Invalid Hicks Budget backup file.");
+    }
+    const { state } = upgradeHouseholdDataSchema(payload);
+    this.data = state;
+    await this.adapter.persistStateChange(this.data, { type: "full" });
     this._notify();
   }
 
   async migrateLocalToCloud() {
-    await this.adapter.migrateStateToFirebase(this.data);
+    await this.adapter.migrateStateToFirebase(this.data, true);
     this._notify();
   }
 
   async resetDemoData() {
     this.data = this.adapter.resetLocalToSeed();
+    await this.adapter.persistStateChange(this.data, { type: "full" });
     this._notify();
   }
 }

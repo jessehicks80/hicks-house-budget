@@ -1,4 +1,4 @@
-/* Hicks Household Financial Command Center — Responsive Layout & Mobile-First Ergonomics */
+/* Hicks Household Financial Command Center — Responsive Layout, Accessibility & Mobile Ergonomics */
 
 *,
 *::before,
@@ -18,7 +18,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-sans);
   line-height: 1.5;
-  padding-bottom: 92px; /* Space for mobile bottom nav */
+  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   transition: background-color 0.22s ease, color 0.22s ease;
 }
 
@@ -33,8 +33,18 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Ergonomic Tap Targets >= 48px (GEMINI.md Section 3) */
-.tap-target,
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 button,
 select,
 input[type="date"],
@@ -49,20 +59,39 @@ button {
   cursor: pointer;
 }
 
+/* Keyboard Focus Ring & Disabled States (TH-3) */
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+.file-upload-label:focus-within {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+button:disabled,
+.btn:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 /* Top Navbar */
 .top-header {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 93%, transparent);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-subtle);
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .header-inner {
   max-width: 1380px;
   margin: 0 auto;
-  padding: 12px 16px;
+  padding: 12px max(16px, env(safe-area-inset-right, 16px)) 12px max(16px, env(safe-area-inset-left, 16px));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -90,7 +119,7 @@ button {
 
 .brand-title {
   margin: 0;
-  font-size: 1.08rem;
+  font-size: 1.06rem;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -106,6 +135,16 @@ button {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.desktop-only-cta {
+  display: none !important;
+}
+
+@media (min-width: 960px) {
+  .desktop-only-cta {
+    display: inline-flex !important;
+  }
 }
 
 /* Buttons & Pills */
@@ -144,13 +183,13 @@ button {
 }
 
 .btn-sage {
-  background: color-mix(in srgb, var(--accent-ok) 20%, var(--bg-elevated));
+  background: color-mix(in srgb, var(--accent-ok) 18%, var(--bg-elevated));
   color: var(--accent-ok);
   border-color: color-mix(in srgb, var(--accent-ok) 45%, transparent);
 }
 
 .btn-warn {
-  background: color-mix(in srgb, var(--accent-warn) 18%, var(--bg-elevated));
+  background: color-mix(in srgb, var(--accent-warn) 16%, var(--bg-elevated));
   color: var(--accent-warn);
   border-color: color-mix(in srgb, var(--accent-warn) 45%, transparent);
 }
@@ -177,7 +216,8 @@ button {
   border: none;
   color: var(--text-primary);
   padding: 0 12px;
-  min-width: 44px;
+  min-width: 48px;
+  min-height: 48px;
 }
 
 .month-switcher button:hover {
@@ -319,23 +359,24 @@ button {
   color: var(--text-secondary);
 }
 
-/* Top 5 Summary KPI Grid */
+/* Top 6 Summary KPI Grid */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(1, 1fr);
-  gap: 12px;
-  margin-bottom: 20px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
 }
 
-@media (min-width: 600px) {
+@media (max-width: 420px) {
   .kpi-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: 1fr;
   }
 }
 
 @media (min-width: 960px) {
   .kpi-grid {
     grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
   }
 }
 
@@ -345,11 +386,18 @@ button {
   }
 }
 
+/* Collapse non-essential KPI stacking on mobile non-dashboard views (ER-2) */
+@media (max-width: 959px) {
+  .kpi-grid.compact-mobile-kpis .kpi-card:nth-child(n + 3) {
+    display: none;
+  }
+}
+
 .kpi-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 16px;
-  padding: 15px 16px;
+  padding: 14px 15px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
@@ -370,8 +418,8 @@ button {
 }
 
 .kpi-label {
-  font-size: 0.76rem;
-  font-weight: 600;
+  font-size: 0.74rem;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-secondary);
@@ -382,13 +430,13 @@ button {
 }
 
 .kpi-value {
-  font-size: 1.52rem;
+  font-size: 1.44rem;
   font-weight: 800;
   letter-spacing: -0.02em;
 }
 
 .kpi-foot {
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
@@ -423,7 +471,19 @@ button {
   }
 }
 
-/* Horizontal Progress Bars (80% Amber Warning, 100% Terracotta Alert) */
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@media (min-width: 540px) {
+  .form-grid-2 {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Horizontal Progress Bars */
 .progress-row {
   padding: 12px 14px;
   border-radius: 14px;
@@ -457,7 +517,7 @@ button {
 .progress-fill {
   height: 100%;
   border-radius: 999px;
-  transition: width 0.3s ease, background-color 0.25s ease;
+  transition: width 0.25s ease, background-color 0.22s ease;
 }
 
 .progress-fill.ok {
@@ -487,45 +547,43 @@ button {
 }
 
 .pill-ok {
-  background: color-mix(in srgb, var(--accent-ok) 18%, transparent);
+  background: color-mix(in srgb, var(--accent-ok) 17%, var(--bg-surface));
   color: var(--accent-ok);
-  border-color: color-mix(in srgb, var(--accent-ok) 40%, transparent);
+  border-color: color-mix(in srgb, var(--accent-ok) 42%, transparent);
 }
 
 .pill-warn {
-  background: color-mix(in srgb, var(--accent-warn) 18%, transparent);
+  background: color-mix(in srgb, var(--accent-warn) 16%, var(--bg-surface));
   color: var(--accent-warn);
-  border-color: color-mix(in srgb, var(--accent-warn) 44%, transparent);
+  border-color: color-mix(in srgb, var(--accent-warn) 45%, transparent);
 }
 
 .pill-alert {
-  background: color-mix(in srgb, var(--accent-alert) 18%, transparent);
+  background: color-mix(in srgb, var(--accent-alert) 16%, var(--bg-surface));
   color: var(--accent-alert);
-  border-color: color-mix(in srgb, var(--accent-alert) 44%, transparent);
+  border-color: color-mix(in srgb, var(--accent-alert) 45%, transparent);
 }
 
 .pill-neutral {
-  background: color-mix(in srgb, var(--text-secondary) 14%, transparent);
+  background: color-mix(in srgb, var(--text-secondary) 13%, var(--bg-surface));
   color: var(--text-secondary);
   border-color: var(--border-subtle);
 }
 
 .pill-interactive {
   cursor: pointer;
-  min-height: 32px;
+  min-height: 34px;
   padding: 4px 10px;
 }
 
 .pill-interactive:hover {
-  filter: brightness(1.12);
-  transform: translateY(-1px);
+  filter: brightness(1.08);
 }
 
-/* Range Sliders */
 input[type="range"] {
   width: 100%;
   accent-color: var(--accent-primary);
-  min-height: 32px;
+  min-height: 36px;
   cursor: pointer;
 }
 
@@ -548,7 +606,7 @@ input[type="range"] {
 }
 
 .cal-cell {
-  min-height: 78px;
+  min-height: 82px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -578,7 +636,7 @@ input[type="range"] {
 }
 
 .cal-chip {
-  font-size: 0.66rem;
+  font-size: 0.67rem;
   font-weight: 600;
   padding: 2px 5px;
   border-radius: 6px;
@@ -591,7 +649,13 @@ input[type="range"] {
 
 .cal-chip.paid {
   border-left-color: var(--accent-ok);
-  opacity: 0.78;
+  opacity: 0.8;
+}
+
+.cal-chip.payday {
+  border-left-color: var(--accent-ok);
+  color: var(--accent-ok);
+  font-weight: 700;
 }
 
 .cal-chip.warn {
@@ -604,12 +668,12 @@ input[type="range"] {
 
 @media (max-width: 680px) {
   .cal-cell {
-    min-height: 62px;
+    min-height: 64px;
     padding: 4px;
   }
   .cal-chip {
-    font-size: 0.6rem;
-    padding: 1px 3px;
+    font-size: 0.62rem;
+    padding: 2px 4px;
   }
 }
 
@@ -657,7 +721,7 @@ input[type="range"] {
 }
 
 .bill-item.inactive {
-  opacity: 0.76;
+  opacity: 0.78;
   border-style: dashed;
 }
 
@@ -701,7 +765,7 @@ input[type="range"] {
 .csv-dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: 18px;
-  padding: 28px 18px;
+  padding: 26px 18px;
   text-align: center;
   background: color-mix(in srgb, var(--bg-elevated) 75%, transparent);
   transition: background 0.18s ease, transform 0.14s ease;
@@ -710,6 +774,21 @@ input[type="range"] {
 .csv-dropzone.dragover {
   background: color-mix(in srgb, var(--accent-primary) 16%, var(--bg-elevated));
   transform: scale(1.005);
+}
+
+.checkbox-hit-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+.checkbox-hit-box input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
 }
 
 .data-table-wrap {
@@ -741,12 +820,12 @@ input[type="range"] {
 }
 
 .data-table tr.excluded-row {
-  opacity: 0.58;
+  opacity: 0.62;
   background: color-mix(in srgb, var(--accent-alert) 8%, transparent);
 }
 
 .data-table tr.dup-row {
-  opacity: 0.62;
+  opacity: 0.65;
 }
 
 /* Modals & Mobile Quick-Add Drawer */
@@ -754,7 +833,7 @@ input[type="range"] {
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(8, 6, 5, 0.72);
+  background: rgba(8, 6, 5, 0.74);
   backdrop-filter: blur(6px);
   display: flex;
   align-items: flex-end;
@@ -771,20 +850,30 @@ input[type="range"] {
 
 .modal-panel {
   width: 100%;
-  max-width: 560px;
+  max-width: 580px;
   max-height: 92vh;
   overflow-y: auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: 22px 22px 0 0;
-  padding: 20px;
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom, 0px));
   box-shadow: 0 24px 56px rgba(0, 0, 0, 0.55);
 }
 
 @media (min-width: 680px) {
   .modal-panel {
     border-radius: 20px;
+    padding: 20px;
   }
+}
+
+.modal-sticky-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg-surface);
+  padding-top: 10px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .preset-grid {
@@ -812,12 +901,18 @@ input[type="range"] {
   color: var(--accent-primary);
 }
 
-/* Touch Numeric Keypad */
+/* Touch Numeric Keypad (Desktop visible; collapsible on touch devices to avoid dual-keyboard clash ER-2) */
 .keypad-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   margin: 10px 0 14px;
+}
+
+@media (pointer: coarse) {
+  .keypad-grid.touch-collapsed {
+    display: none;
+  }
 }
 
 .keypad-key {
@@ -868,13 +963,6 @@ input[type="range"] {
   resize: vertical;
 }
 
-.form-input:focus,
-.form-select:focus,
-.form-textarea:focus {
-  outline: 2px solid var(--accent-primary);
-  border-color: transparent;
-}
-
 .segmented-toggle {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -902,8 +990,8 @@ input[type="range"] {
 /* Toast Notification */
 .toast-banner {
   position: fixed;
-  bottom: 98px;
-  right: 18px;
+  bottom: calc(98px + env(safe-area-inset-bottom, 0px));
+  right: max(18px, env(safe-area-inset-right, 18px));
   z-index: 120;
   background: var(--bg-elevated);
   color: var(--text-primary);
@@ -914,11 +1002,26 @@ input[type="range"] {
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
   font-size: 0.86rem;
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 @media (min-width: 960px) {
   .toast-banner {
     bottom: 24px;
+  }
+}
+
+/* Enforce >= 48px Tap Targets LAST in Cascade (GEMINI.md Section 3 & ER-1 Fix) */
+.tap-target {
+  min-height: 48px !important;
+}
+
+@media (pointer: coarse) {
+  .pill-interactive,
+  .btn-sm {
+    min-height: 44px;
   }
 }
 

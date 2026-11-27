@@ -1,4 +1,4 @@
-const CACHE_NAME = "hicks-budget-pwa-v4";
+const CACHE_NAME = "hicks-budget-pwa-v6";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -22,15 +22,27 @@ const APP_SHELL_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL_ASSETS.map((url) =>
+            fetch(new Request(url, { cache: "reload" })).then((res) => {
+              if (res && res.ok) return cache.put(url, res);
+            })
+          )
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
-    ).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
+      .then(() => self.clients.claim())
   );
 });
 
@@ -39,7 +51,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Never intercept live Firestore / Google OAuth streams
+  // Never intercept live Firestore / Google OAuth API streams
   if (
     url.hostname.includes("googleapis.com") ||
     url.hostname.includes("firebaseio.com") ||
@@ -50,32 +62,62 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first for firebase-config.js & HTML so config updates apply immediately, fallback to cache offline
-  if (url.pathname.endsWith("firebase-config.js") || request.mode === "navigate") {
+  // Cache-First for immutable Firebase SDK ESM files from gstatic.com so cold offline boot works!
+  if (url.hostname === "www.gstatic.com" && url.pathname.includes("/firebasejs/")) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          return response;
-        })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match("./index.html")))
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request)
+          .then((res) => {
+            if (res && res.ok) {
+              const clone = res.clone();
+              event.waitUntil(caches.open(CACHE_NAME).then((c) => c.put(request, clone)));
+            }
+            return res;
+          })
+          .catch(() => new Response("// Offline", { status: 503, headers: { "Content-Type": "text/javascript" } }));
+      })
     );
     return;
   }
 
-  // Stale-while-revalidate for local static assets
+  // Network-First for navigation & firebase-config.js (normalized key for ?action= & ?tab= shortcuts!)
+  if (request.mode === "navigate" || url.pathname.endsWith("firebase-config.js")) {
+    const cacheKey = request.mode === "navigate" ? "./index.html" : request;
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === "basic") {
+            const clone = response.clone();
+            event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, clone)));
+          }
+          return response;
+        })
+        .catch(() =>
+          caches.match(cacheKey).then(
+            (cached) =>
+              cached ||
+              caches.match("./index.html").then(
+                (shell) => shell || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } })
+              )
+          )
+        )
+    );
+    return;
+  }
+
+  // Hardened Stale-While-Revalidate for local static assets (guaranteed Response even on offline miss)
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request)
         .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
+          if (networkResponse && networkResponse.ok && networkResponse.type === "basic") {
             const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)));
           }
           return networkResponse;
         })
-        .catch(() => cached);
+        .catch(() => cached || new Response("Offline asset unavailable", { status: 503 }));
       return cached || fetchPromise;
     })
   );

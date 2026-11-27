@@ -1,11 +1,11 @@
 /**
  * Theme-Reactive Chart.js Analytics Controller
- * Renders:
- * 1. Category Breakdown Doughnut Chart
- * 2. 6-Month Cash-Flow & Obligation Forecast Bar Chart (showing Jan 2027 Laurie Ins activation!)
+ * 1. Category Outflow Mix Doughnut Chart (aligned with computeMonthlySummary rollups)
+ * 2. 6-Month Cash-Flow & Payday Forecast Bar Chart (reflecting exact 2- vs 3-paycheck months,
+ *    Jan 2027 Laurie Insurance activation, and Feb 2027 Rogue Insurance renewal!)
  */
 
-import { computeMonthlySummary, shiftMonthKey, formatShortMonthLabel } from "./scheduler.js";
+import { computeMonthlySummary, shiftMonthKey, formatShortMonthLabel, roundCents } from "./scheduler.js";
 
 let doughnutChart = null;
 let cashflowBarChart = null;
@@ -14,14 +14,14 @@ function getThemePalette() {
   const s = getComputedStyle(document.documentElement);
   const pick = (v, fb) => s.getPropertyValue(v).trim() || fb;
   return [
-    pick("--accent-primary", "#E09F5A"),
-    pick("--accent-ok", "#84A98C"),
-    pick("--accent-warn", "#E9C46A"),
-    pick("--accent-alert", "#D96B52"),
-    pick("--chart-5", "#7EA8BE"),
-    pick("--chart-6", "#B5838D"),
-    pick("--chart-7", "#9C89B8"),
-    pick("--chart-8", "#6D9DC5")
+    pick("--accent-primary", "#E5A663"),
+    pick("--accent-ok", "#8DB896"),
+    pick("--accent-warn", "#F0CC73"),
+    pick("--accent-alert", "#F08A70"),
+    pick("--chart-5", "#84B4CC"),
+    pick("--chart-6", "#D49BAE"),
+    pick("--chart-7", "#B3A4FA"),
+    pick("--chart-8", "#9AC978")
   ];
 }
 
@@ -32,7 +32,6 @@ export function renderDashboardCharts(snapshot) {
   const { data, selectedMonth, todayIso, summary } = snapshot;
   const palette = getThemePalette();
 
-  // 1. Category Breakdown Doughnut (Combines planned fixed/sinking by group + variable spend/caps)
   const doughnutCanvas = document.getElementById("category-doughnut-chart");
   if (doughnutCanvas) {
     const housingSum = summary.fixedBills
@@ -40,7 +39,7 @@ export function renderDashboardCharts(snapshot) {
       .reduce((acc, b) => acc + b.effectiveAmount, 0);
     const insSum =
       summary.fixedBills.filter((b) => b.group === "insurance").reduce((a, b) => a + b.effectiveAmount, 0) +
-      summary.sinkingFunds.filter((b) => b.group === "insurance").reduce((a, b) => a + b.effectiveAmount, 0);
+      summary.sinkingFunds.filter((b) => b.group === "insurance").reduce((a, b) => a + b.effectiveAmount + b.uncoveredRenewalCash, 0);
     const petsSum =
       summary.fixedBills.filter((b) => b.group === "pets").reduce((a, b) => a + b.effectiveAmount, 0) +
       summary.sinkingFunds.filter((b) => b.category.includes("Pets")).reduce((a, b) => a + b.effectiveAmount, 0);
@@ -60,18 +59,19 @@ export function renderDashboardCharts(snapshot) {
       summary.fixedBills.filter((b) => b.group === "subscriptions").reduce((a, b) => a + b.effectiveAmount, 0) +
       summary.sinkingFunds
         .filter((s) => s.group !== "insurance" && !s.category.includes("Pets"))
-        .reduce((a, b) => a + b.effectiveAmount, 0) +
+        .reduce((a, b) => a + b.effectiveAmount + b.uncoveredRenewalCash, 0) +
       Math.max(
         summary.spendByCategory["Home & Hardware"] || 0,
         summary.budgetCaps.find((c) => c.id === "cap-home-hardware")?.effectiveAmount || 0
-      );
+      ) +
+      (summary.unlinkedFixedActuals || 0);
 
     const labels = [
       "Housing & Utilities",
       "Groceries & House",
       "Insurance & Rogue",
       "Pets (Bubba & Cats)",
-      "Subs & Sinking",
+      "Subs, Debt & Home",
       "Rogue Fuel/Maint",
       "Dining & Movies"
     ];
@@ -83,7 +83,7 @@ export function renderDashboardCharts(snapshot) {
       subsAndSinkingVal,
       rogueFuelVal,
       diningMoviesVal
-    ].map((v) => Math.round(v * 100) / 100);
+    ].map((v) => roundCents(v));
 
     if (doughnutChart && doughnutChart.canvas === doughnutCanvas) {
       doughnutChart.data.labels = labels;
@@ -100,13 +100,12 @@ export function renderDashboardCharts(snapshot) {
         },
         options: {
           height: 235,
-          plugins: { centerTitle: "PLANNED MIX" }
+          plugins: { centerTitle: "COMMITTED MIX" }
         }
       });
     }
   }
 
-  // 2. 6-Month Cash-Flow Trend Bar Chart (Selected Month -1 to +4, showing Jan 2027 step-up!)
   const barCanvas = document.getElementById("cashflow-bar-chart");
   if (barCanvas) {
     const months = [-1, 0, 1, 2, 3, 4].map((offset) => shiftMonthKey(selectedMonth, offset));
@@ -118,18 +117,22 @@ export function renderDashboardCharts(snapshot) {
     months.forEach((mKey) => {
       const mSum = computeMonthlySummary(data, mKey, todayIso);
       incomeSeries.push(mSum.monthlyIncome);
-      fixedPlusSinkingSeries.push(Math.round((mSum.fixedBillsTotal + mSum.sinkingFundsTotal) * 100) / 100);
+      fixedPlusSinkingSeries.push(roundCents(mSum.fixedBillsTotal + mSum.sinkingFundsTotal + mSum.renewalUncoveredCashDue));
       outflowSeries.push(
-        Math.round(
-          (mSum.fixedBillsTotal + mSum.sinkingFundsTotal + Math.max(mSum.variableBudgetCapTotal, mSum.variableActualTotal)) * 100
-        ) / 100
+        roundCents(
+          mSum.fixedBillsTotal +
+            mSum.sinkingFundsTotal +
+            mSum.renewalUncoveredCashDue +
+            Math.max(mSum.variableBudgetCapTotal, mSum.variableActualTotal) +
+            mSum.unlinkedFixedActuals
+        )
       );
     });
 
     const datasets = [
-      { label: "Net Income", data: incomeSeries, backgroundColor: palette[1] },
+      { label: "Actual Month Income", data: incomeSeries, backgroundColor: palette[1] },
       { label: "Fixed + Sinking", data: fixedPlusSinkingSeries, backgroundColor: palette[0] },
-      { label: "Total Planned Outflow", data: outflowSeries, backgroundColor: palette[3] }
+      { label: "Total Committed Outflow", data: outflowSeries, backgroundColor: palette[3] }
     ];
 
     if (cashflowBarChart && cashflowBarChart.canvas === barCanvas) {

@@ -1,11 +1,9 @@
 /**
  * Unified Local-First + Firebase Google Sign-In Allowlist Sync Adapter
- * - Authenticates strictly via GoogleAuthProvider (`signInWithPopup` on desktop with
- *   automatic `signInWithRedirect` + `getRedirectResult` fallback on mobile).
- * - Enforces household email allowlist (`jessehicks80@gmail.com` -> "Jesse",
- *   `lauriejennifer2@gmail.com` -> "Laurie").
- * - Immediately calls `signOut(auth)` if any other Google account signs in and surfaces
- *   an "Unauthorized Household Account" alert.
+ * - Pre-warms Firebase v11 SDK + enables IndexedDB `persistentLocalCache` across tabs
+ * - Strict Google Sign-In allowlist (`jessehicks80@gmail.com` -> "Jesse", `lauriejennifer2@gmail.com` -> "Laurie")
+ * - Protects unsynced offline local edits (`LOCAL_DIRTY_FLAG`) on sign-in
+ * - Uses dot-notation field updates (`profile.*`) & atomic `writeBatch` operations
  */
 
 import {
@@ -19,21 +17,18 @@ import { createInitialHouseholdSeed } from "./seed-data.js";
 const LOCAL_STORAGE_KEY = "hicks_household_budget_v1";
 const LOCAL_DIRTY_FLAG = "hicks_household_has_local_edits_v1";
 
-function isMobileBrowser() {
-  if (typeof navigator === "undefined") return false;
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
-}
-
 export class HouseholdSyncAdapter {
   constructor(onRemoteStateChange, onStatusChange) {
     this.onRemoteStateChange = onRemoteStateChange;
     this.onStatusChange = onStatusChange;
-    // 'local' | 'signed_out' | 'connecting' | 'firebase' | 'unauthorized' | 'error'
+    // 'local' | 'signed_out' | 'connecting' | 'firebase' | 'offline_cached' | 'unauthorized' | 'error'
     this.mode = "local";
-    this.authUser = null; // { uid, email, displayName, photoURL, member: 'Jesse' | 'Laurie' }
+    this.authUser = null;
     this.unauthorizedEmail = null;
     this.lastError = null;
+    this.pendingWriteWarning = null;
     this.fb = null;
+    this._sdkPromise = null;
     this.authUnsubscribe = null;
     this.unsubscribers = [];
     this.channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("hicks_budget_sync") : null;
@@ -45,6 +40,23 @@ export class HouseholdSyncAdapter {
           if (loaded) this.onRemoteStateChange(loaded, "broadcast");
         }
       };
+    }
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", () => {
+        if (this.authUser && (this.mode === "offline_cached" || this.mode === "error")) {
+          this.lastError = null;
+          this.mode = "firebase";
+          this._subscribeRealtime();
+          this._emitStatus();
+        }
+      });
+      window.addEventListener("offline", () => {
+        if (this.mode === "firebase") {
+          this.mode = "offline_cached";
+          this._emitStatus();
+        }
+      });
     }
   }
 
@@ -72,6 +84,14 @@ export class HouseholdSyncAdapter {
     }
   }
 
+  hasUnsyncedLocalEdits() {
+    try {
+      return localStorage.getItem(LOCAL_DIRTY_FLAG) === "1";
+    } catch {
+      return false;
+    }
+  }
+
   hasLocalDataToMigrate() {
     return Boolean(localStorage.getItem(LOCAL_STORAGE_KEY));
   }
@@ -90,9 +110,11 @@ export class HouseholdSyncAdapter {
         configured: isFirebaseConfigured(),
         householdId: HOUSEHOLD_SETTINGS.householdId,
         hasLocalData: this.hasLocalDataToMigrate(),
+        hasUnsyncedEdits: this.hasUnsyncedLocalEdits(),
         authUser: this.authUser,
         unauthorizedEmail: this.unauthorizedEmail,
         lastError: this.lastError,
+        pendingWriteWarning: this.pendingWriteWarning,
         ...extra
       });
     }
@@ -100,22 +122,48 @@ export class HouseholdSyncAdapter {
 
   async _ensureFirebaseSdk() {
     if (this.fb) return this.fb;
-    const base = HOUSEHOLD_SETTINGS.firebaseSdkBaseUrl;
-    const [appMod, authMod, fsMod] = await Promise.all([
-      import(`${base}/firebase-app.js`),
-      import(`${base}/firebase-auth.js`),
-      import(`${base}/firebase-firestore.js`)
-    ]);
+    if (this._sdkPromise) return this._sdkPromise;
 
-    const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(FIREBASE_CONFIG);
-    const auth = authMod.getAuth(app);
-    const db = fsMod.getFirestore(app);
-    const householdRef = fsMod.doc(db, "households", HOUSEHOLD_SETTINGS.householdId);
-    const googleProvider = new authMod.GoogleAuthProvider();
-    googleProvider.setCustomParameters({ prompt: "select_account" });
+    this._sdkPromise = (async () => {
+      const base = HOUSEHOLD_SETTINGS.firebaseSdkBaseUrl;
+      const [appMod, authMod, fsMod] = await Promise.all([
+        import(`${base}/firebase-app.js`),
+        import(`${base}/firebase-auth.js`),
+        import(`${base}/firebase-firestore.js`)
+      ]);
 
-    this.fb = { appMod, authMod, fsMod, app, auth, db, householdRef, googleProvider };
-    return this.fb;
+      const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(FIREBASE_CONFIG);
+      const auth = authMod.getAuth(app);
+
+      let db;
+      try {
+        if (fsMod.initializeFirestore && fsMod.persistentLocalCache && fsMod.persistentMultipleTabManager) {
+          db = fsMod.initializeFirestore(app, {
+            localCache: fsMod.persistentLocalCache({
+              tabManager: fsMod.persistentMultipleTabManager()
+            })
+          });
+        } else {
+          db = fsMod.getFirestore(app);
+        }
+      } catch {
+        db = fsMod.getFirestore(app);
+      }
+
+      const householdRef = fsMod.doc(db, "households", HOUSEHOLD_SETTINGS.householdId);
+      const googleProvider = new authMod.GoogleAuthProvider();
+      googleProvider.setCustomParameters({ prompt: "select_account" });
+
+      this.fb = { appMod, authMod, fsMod, app, auth, db, householdRef, googleProvider };
+      return this.fb;
+    })();
+
+    try {
+      return await this._sdkPromise;
+    } catch (err) {
+      this._sdkPromise = null;
+      throw err;
+    }
   }
 
   async init() {
@@ -134,7 +182,6 @@ export class HouseholdSyncAdapter {
     try {
       const { authMod, auth } = await this._ensureFirebaseSdk();
 
-      // Complete any pending mobile signInWithRedirect flow
       try {
         await authMod.getRedirectResult(auth);
       } catch (redirErr) {
@@ -146,7 +193,7 @@ export class HouseholdSyncAdapter {
         await this._handleAuthUserChange(user);
       });
     } catch (err) {
-      this.mode = "error";
+      this.mode = typeof navigator !== "undefined" && !navigator.onLine ? "offline_cached" : "error";
       this._recordAuthError(err);
       this._emitStatus();
     }
@@ -168,7 +215,6 @@ export class HouseholdSyncAdapter {
     const email = String(user.email || "").trim().toLowerCase();
     const mappedMember = resolveHouseholdMemberByEmail(email);
 
-    // STRICT ALLOWLIST ENFORCEMENT: Immediately sign out any non-household Google account!
     if (!mappedMember) {
       this.disposeListeners();
       this.authUser = null;
@@ -182,7 +228,6 @@ export class HouseholdSyncAdapter {
       return;
     }
 
-    // Authorized as Jesse or Laurie!
     this.unauthorizedEmail = null;
     this.lastError = null;
     this.authUser = {
@@ -193,18 +238,29 @@ export class HouseholdSyncAdapter {
       member: mappedMember
     };
 
+    // Always bind real-time listeners first (served immediately from IndexedDB persistentLocalCache even offline!)
+    this._subscribeRealtime();
+    this.mode = typeof navigator !== "undefined" && !navigator.onLine ? "offline_cached" : "firebase";
+    this._emitStatus();
+
     try {
+      const localSnapshot = this.loadLocalState();
+      const wasDirtyOffline = this.hasUnsyncedLocalEdits();
       const rootSnap = await fsMod.getDoc(householdRef);
+
       if (!rootSnap.exists()) {
-        const seedOrLocal = this.loadLocalState();
-        await this.migrateStateToFirebase(seedOrLocal);
+        await this.migrateStateToFirebase(localSnapshot, false);
+      } else if (wasDirtyOffline) {
+        // Merge unsynced offline transactions & billStatuses upward without deleting cloud items!
+        await this.migrateStateToFirebase(localSnapshot, false);
       }
-      this._subscribeRealtime();
-      this.mode = "firebase";
-      this._emitStatus();
     } catch (err) {
-      this.mode = "error";
-      this._recordAuthError(err);
+      // Offline or transient read failure — keep IndexedDB listeners active cleanly!
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        this.mode = "offline_cached";
+      } else {
+        this._recordAuthError(err);
+      }
       this._emitStatus();
     }
   }
@@ -223,25 +279,17 @@ export class HouseholdSyncAdapter {
         return;
       }
 
-      try {
-        await authMod.signInWithPopup(auth, googleProvider);
-      } catch (popupErr) {
-        const code = String(popupErr?.code || "");
-        // Automatic fallback to signInWithRedirect on mobile browsers or if popups are blocked
-        if (
-          code === "auth/popup-blocked" ||
-          code === "auth/operation-not-supported-in-this-environment" ||
-          (isMobileBrowser() && code === "auth/cancelled-popup-request")
-        ) {
-          await authMod.signInWithRedirect(auth, googleProvider);
-          return;
-        }
-        throw popupErr;
-      }
+      await authMod.signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code = String(err?.code || "");
-      if (code === "auth/popup-closed-by-user") {
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
         this.mode = this.authUser ? "firebase" : "signed_out";
+        this._emitStatus();
+        return;
+      }
+      if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+        this.lastError = "Popup was blocked by the browser. Allow popups for this site or tap 'Fallback Redirect Sign-In' below.";
+        this.mode = "signed_out";
         this._emitStatus();
         return;
       }
@@ -266,78 +314,121 @@ export class HouseholdSyncAdapter {
     const code = String(err?.code || err?.message || "");
     if (code.includes("unauthorized-domain")) {
       const host = typeof location !== "undefined" ? location.hostname : "this domain";
-      this.lastError = `Domain '${host}' is not yet in Firebase Authorized Domains. Open http://localhost:8788 locally (or add '${host}' in Firebase Console -> Authentication -> Settings -> Authorized domains).`;
+      this.lastError = `Domain '${host}' is not yet in Firebase Authorized Domains. Add '${host}' in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
     } else if (code.includes("operation-not-allowed") || code.includes("configuration-not-found")) {
       this.lastError = "Enable 'Google' provider in Firebase Console -> Build -> Authentication -> Sign-in method.";
     } else if (code.includes("permission-denied")) {
       this.lastError = "Firestore Security Rules rejected access. Verify you signed in as jessehicks80@gmail.com or lauriejennifer2@gmail.com and published firestore.rules.";
     } else {
-      this.lastError = err?.message || "Google Sign-In error — running safely in Local-First Mode.";
+      this.lastError = err?.message || "Sync notice — edits remain safely cached on this device.";
     }
   }
 
   _subscribeRealtime() {
     this.disposeListeners();
+    if (!this.fb) return;
     const { fsMod, db, householdRef } = this.fb;
     const hId = HOUSEHOLD_SETTINGS.householdId;
     const live = this.loadLocalState();
 
+    const onSnapErr = (err) => {
+      console.warn("Firestore listener warning:", err?.message || err);
+      this._recordAuthError(err);
+      this._emitStatus();
+    };
+
     this.unsubscribers.push(
-      fsMod.onSnapshot(householdRef, (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          live.profile = data.profile || live.profile;
+      fsMod.onSnapshot(
+        householdRef,
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data();
+            live.profile = { ...live.profile, ...(data.profile || {}) };
+            this.saveLocalState(live, false);
+            this.onRemoteStateChange({ ...live }, "firestore_profile");
+          }
+        },
+        onSnapErr
+      )
+    );
+
+    this.unsubscribers.push(
+      fsMod.onSnapshot(
+        fsMod.collection(db, "households", hId, "obligations"),
+        (qSnap) => {
+          if (!qSnap.empty) {
+            live.obligations = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            this.saveLocalState(live, false);
+            this.onRemoteStateChange({ ...live }, "firestore_obligations");
+          }
+        },
+        onSnapErr
+      )
+    );
+
+    this.unsubscribers.push(
+      fsMod.onSnapshot(
+        fsMod.collection(db, "households", hId, "billStatuses"),
+        (qSnap) => {
+          const map = {};
+          qSnap.docs.forEach((d) => {
+            map[d.id] = d.data();
+          });
+          live.billStatuses = map;
           this.saveLocalState(live, false);
-          this.onRemoteStateChange({ ...live }, "firestore_profile");
-        }
-      })
+          this.onRemoteStateChange({ ...live }, "firestore_billStatuses");
+        },
+        onSnapErr
+      )
     );
 
     this.unsubscribers.push(
-      fsMod.onSnapshot(fsMod.collection(db, "households", hId, "obligations"), (qSnap) => {
-        if (!qSnap.empty) {
-          live.obligations = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      fsMod.onSnapshot(
+        fsMod.collection(db, "households", hId, "transactions"),
+        (qSnap) => {
+          live.transactions = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
           this.saveLocalState(live, false);
-          this.onRemoteStateChange({ ...live }, "firestore_obligations");
-        }
-      })
-    );
-
-    this.unsubscribers.push(
-      fsMod.onSnapshot(fsMod.collection(db, "households", hId, "billStatuses"), (qSnap) => {
-        const map = {};
-        qSnap.docs.forEach((d) => {
-          map[d.id] = d.data();
-        });
-        live.billStatuses = map;
-        this.saveLocalState(live, false);
-        this.onRemoteStateChange({ ...live }, "firestore_billStatuses");
-      })
-    );
-
-    this.unsubscribers.push(
-      fsMod.onSnapshot(fsMod.collection(db, "households", hId, "transactions"), (qSnap) => {
-        live.transactions = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        this.saveLocalState(live, false);
-        this.onRemoteStateChange({ ...live }, "firestore_transactions");
-      })
+          this.onRemoteStateChange({ ...live }, "firestore_transactions");
+        },
+        onSnapErr
+      )
     );
   }
 
   async persistStateChange(nextState, patch = null) {
-    this.saveLocalState(nextState, this.mode !== "firebase");
-    if (this.mode !== "firebase" || !this.fb || !this.authUser) return;
+    const isConnected = (this.mode === "firebase" || this.mode === "offline_cached") && this.fb && this.authUser;
+    this.saveLocalState(nextState, !isConnected);
+    if (!isConnected) return;
 
     const { fsMod, db, householdRef } = this.fb;
     const hId = HOUSEHOLD_SETTINGS.householdId;
 
     try {
       if (!patch || patch.type === "full") {
-        await this.migrateStateToFirebase(nextState);
+        await this.migrateStateToFirebase(nextState, true);
         return;
       }
 
-      if (patch.type === "profile") {
+      if (patch.type === "profileField" && patch.field) {
+        try {
+          await fsMod.updateDoc(householdRef, {
+            [`profile.${patch.field}`]: patch.value,
+            "profile.updatedAt": new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            updatedByEmail: this.authUser.email
+          });
+        } catch {
+          await fsMod.setDoc(
+            householdRef,
+            {
+              profile: nextState.profile,
+              updatedAt: new Date().toISOString(),
+              updatedByEmail: this.authUser.email
+            },
+            { merge: true }
+          );
+        }
+      } else if (patch.type === "profile") {
         await fsMod.setDoc(
           householdRef,
           {
@@ -357,19 +448,43 @@ export class HouseholdSyncAdapter {
         await fsMod.setDoc(fsMod.doc(db, "households", hId, "transactions", patch.item.id), patch.item);
       } else if (patch.type === "deleteTransaction" && patch.id) {
         await fsMod.deleteDoc(fsMod.doc(db, "households", hId, "transactions", patch.id));
-      } else if (patch.type === "batchTransactions" && Array.isArray(patch.items)) {
+      } else if (patch.type === "atomicBatch" && Array.isArray(patch.ops)) {
         const batch = fsMod.writeBatch(db);
-        patch.items.forEach((tx) => {
-          batch.set(fsMod.doc(db, "households", hId, "transactions", tx.id), tx);
+        patch.ops.forEach((op) => {
+          if (op.kind === "profileFields") {
+            batch.set(
+              householdRef,
+              {
+                profile: nextState.profile,
+                updatedAt: new Date().toISOString(),
+                updatedByEmail: this.authUser.email
+              },
+              { merge: true }
+            );
+          } else if (op.kind === "setObligation") {
+            batch.set(fsMod.doc(db, "households", hId, "obligations", op.item.id), op.item);
+          } else if (op.kind === "setBillStatus") {
+            batch.set(fsMod.doc(db, "households", hId, "billStatuses", op.key), op.item);
+          } else if (op.kind === "deleteBillStatus") {
+            batch.delete(fsMod.doc(db, "households", hId, "billStatuses", op.key));
+          } else if (op.kind === "setTransaction") {
+            batch.set(fsMod.doc(db, "households", hId, "transactions", op.item.id), op.item);
+          } else if (op.kind === "deleteTransaction") {
+            batch.delete(fsMod.doc(db, "households", hId, "transactions", op.id));
+          }
         });
         await batch.commit();
       }
+      this.pendingWriteWarning = null;
     } catch (err) {
-      console.error("Firestore sync write error (cached locally):", err);
+      this.saveLocalState(nextState, true);
+      this.pendingWriteWarning = "Saved locally — cloud sync queued until connection restores.";
+      this._emitStatus();
+      console.warn("Firestore sync write queued locally:", err);
     }
   }
 
-  async migrateStateToFirebase(stateToUpload) {
+  async migrateStateToFirebase(stateToUpload, reconcileDeletions = false) {
     if (!this.fb || !this.authUser) {
       throw new Error("Sign in with Google (Jesse or Laurie) before migrating data to Firestore.");
     }
@@ -387,18 +502,35 @@ export class HouseholdSyncAdapter {
       { merge: true }
     );
 
+    const localObIds = new Set((stateToUpload.obligations || []).map((o) => o.id));
     for (const ob of stateToUpload.obligations || []) {
       batch.set(fsMod.doc(db, "households", hId, "obligations", ob.id), ob);
     }
+
+    const localStatusKeys = new Set(Object.keys(stateToUpload.billStatuses || {}));
     for (const [k, status] of Object.entries(stateToUpload.billStatuses || {})) {
       batch.set(fsMod.doc(db, "households", hId, "billStatuses", k), status);
     }
+
+    const localTxIds = new Set((stateToUpload.transactions || []).map((t) => t.id));
     for (const tx of stateToUpload.transactions || []) {
       batch.set(fsMod.doc(db, "households", hId, "transactions", tx.id), tx);
     }
 
+    if (reconcileDeletions) {
+      const [cloudObs, cloudStatuses, cloudTxs] = await Promise.all([
+        fsMod.getDocs(fsMod.collection(db, "households", hId, "obligations")),
+        fsMod.getDocs(fsMod.collection(db, "households", hId, "billStatuses")),
+        fsMod.getDocs(fsMod.collection(db, "households", hId, "transactions"))
+      ]);
+      cloudObs.docs.forEach((d) => { if (!localObIds.has(d.id)) batch.delete(d.ref); });
+      cloudStatuses.docs.forEach((d) => { if (!localStatusKeys.has(d.id)) batch.delete(d.ref); });
+      cloudTxs.docs.forEach((d) => { if (!localTxIds.has(d.id)) batch.delete(d.ref); });
+    }
+
     await batch.commit();
     localStorage.removeItem(LOCAL_DIRTY_FLAG);
+    this._emitStatus();
     return true;
   }
 

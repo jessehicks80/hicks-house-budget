@@ -1,6 +1,7 @@
 /**
  * Hicks Household Baseline Seed Data (Greenfield, IN)
- * Strictly adheres to GEMINI.md household rules & exact Rate/Newrez statement math.
+ * Strictly adheres to GEMINI.md household rules, exact Rate/Newrez statement math,
+ * and confirmed bi-weekly household income schedules.
  */
 
 export const HOUSEHOLD_MEMBERS = [
@@ -21,11 +22,28 @@ export const ACTIVE_VEHICLE = "2019 Nissan Rogue";
 // Strictly excluded side-hustle/business accounts (GEMINI.md Rule 1)
 export const EXCLUDED_BUSINESS_KEYWORDS = [
   "LAYZY LOUNGE",
+  "LAYZYLOUNGE",
   "LAYZY GAMER",
+  "LAYZYGAMER",
   "L.H. SAUCE",
   "LH SAUCE",
-  "ARTISAN OUTDOOR"
+  "LHSAUCE",
+  "ARTISAN OUTDOOR",
+  "ARTISAN CRAFTSMAN",
+  "ARTISANCRAFTSMAN"
 ];
+
+export function containsExcludedBusinessKeyword(text) {
+  const rawUpper = String(text || "").toUpperCase();
+  const compact = rawUpper.replace(/[^A-Z0-9]/g, "");
+  for (const kw of EXCLUDED_BUSINESS_KEYWORDS) {
+    const kwCompact = kw.replace(/[^A-Z0-9]/g, "");
+    if (rawUpper.includes(kw) || (kwCompact.length >= 6 && compact.includes(kwCompact))) {
+      return kw;
+    }
+  }
+  return null;
+}
 
 export const BUDGET_CATEGORIES = [
   "Housing & Utilities",
@@ -73,6 +91,31 @@ export function createDefaultBankAccounts() {
   ];
 }
 
+export function createConfirmedIncomeStreams() {
+  return [
+    {
+      id: "inc-jesse",
+      member: "Jesse",
+      label: "Jesse Bi-Weekly Net Paycheck",
+      amount: 2250.00,
+      cadence: "biweekly",
+      anchorDate: "2026-11-25",
+      isApproximate: true,
+      needsVerify: false
+    },
+    {
+      id: "inc-laurie",
+      member: "Laurie",
+      label: "Laurie Child Support (Bi-Weekly)",
+      amount: 758.00,
+      cadence: "biweekly",
+      anchorDate: "2026-11-24",
+      isApproximate: false,
+      needsVerify: false
+    }
+  ];
+}
+
 export function createInitialHouseholdSeed() {
   return {
     profile: {
@@ -80,24 +123,7 @@ export function createInitialHouseholdSeed() {
       location: "Greenfield, IN",
       activeVehicle: ACTIVE_VEHICLE,
       bankAccounts: createDefaultBankAccounts(),
-      incomeStreams: [
-        {
-          id: "inc-jesse",
-          member: "Jesse",
-          label: "Jesse Net Paycheck Stream",
-          amount: 4100.00,
-          cadence: "monthly",
-          needsVerify: true
-        },
-        {
-          id: "inc-laurie",
-          member: "Laurie",
-          label: "Laurie Net Paycheck Stream",
-          amount: 2700.00,
-          cadence: "monthly",
-          needsVerify: true
-        }
-      ],
+      incomeStreams: createConfirmedIncomeStreams(),
       mortgage: {
         lender: "Rate / Newrez",
         paymentMethod: "Draft ACH",
@@ -123,9 +149,9 @@ export function createInitialHouseholdSeed() {
         bubbaFoodMode: "run_rate", // 'run_rate' ($112.50/mo) | 'per_shipment' ($45.00)
         primeBillingMode: "monthly", // 'monthly' ($14.99) | 'annual' ($139/yr = $11.58/mo)
         costcoTier: "gold", // 'gold' ($65/yr = $5.42/mo) | 'executive' ($130/yr = $10.83/mo)
-        theme: "lofi-cozy"
+        incomeSchemaVersion: 2
       },
-      updatedAt: "2026-11-27T13:30:00.000Z"
+      updatedAt: "2026-11-27T17:45:00.000Z"
     },
 
     obligations: [
@@ -141,6 +167,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Draft ACH",
+        matchKeywords: ["NEWREZ", "RATE MORTGAGE", "SHELLPOINT"],
         icon: "home",
         notes: "$1,287.24 P&I (6.675% APR) + $441.08 Escrow | Prin Bal: $199,649.55",
         needsVerify: false
@@ -156,6 +183,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: false,
         badgeText: "Variable Avg",
+        matchKeywords: ["NINESTAR CONNECT ELECTRIC", "NINESTAR ELECTRIC"],
         icon: "zap",
         notes: "Variable monthly electric average (Greenfield, IN)",
         needsVerify: false
@@ -170,6 +198,7 @@ export function createInitialHouseholdSeed() {
         dueDay: 17,
         cadence: "monthly",
         autoPay: false,
+        matchKeywords: ["NINESTAR CONNECT FIBER", "NINESTAR FIBER"],
         icon: "wifi",
         notes: "High-speed household fiber internet",
         needsVerify: false
@@ -185,6 +214,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Auto-Pay",
+        matchKeywords: ["WASTE MGMT", "WASTE MANAGEMENT"],
         icon: "trash",
         notes: "Residential curbside trash service",
         needsVerify: false
@@ -200,6 +230,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: false,
         isEstimatedEmailBill: true,
+        matchKeywords: ["CENTERPOINT", "VECTREN"],
         icon: "flame",
         notes: "Estimated seasonal average — update each month when CenterPoint email arrives",
         needsVerify: false
@@ -249,6 +280,7 @@ export function createInitialHouseholdSeed() {
         dueDay: 1,
         cadence: "six_month",
         autoPay: false,
+        matchKeywords: ["CONNER INS", "CONNER AGENCY"],
         icon: "car",
         notes: "$596.00 every 6 months — Paid in full through 02/01/2027; accruing $99.33/mo reserve",
         needsVerify: false
@@ -266,6 +298,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Auto-Ship",
+        matchKeywords: ["CHEWY"],
         icon: "paw",
         notes: "Chewy monthly supplement auto-ship for Bubba (130-lb Black Lab)",
         needsVerify: false
@@ -287,6 +320,7 @@ export function createInitialHouseholdSeed() {
         autoPay: true,
         autoPayLabel: "Subscribe & Save",
         isBubbaWetFood: true,
+        matchKeywords: ["BUBBA WET FOOD", "AMAZON (BUBBA WET FOOD"],
         icon: "paw",
         notes: "$45.00 per 12-pack @ 1 can/day = $112.50/mo 30-day run-rate",
         needsVerify: false
@@ -322,6 +356,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Auto-Pay",
+        matchKeywords: ["YOUTUBE PREMIUM", "GOOGLE *YOUTUBE"],
         icon: "sparkles",
         notes: "Family plan for Jesse, Laurie, Annabelle & Natalya",
         needsVerify: true
@@ -339,6 +374,7 @@ export function createInitialHouseholdSeed() {
         autoPay: true,
         autoPayLabel: "Auto-Pay",
         isPrimeToggleable: true,
+        matchKeywords: ["AMAZON PRIME", "AMZN PRIME"],
         icon: "sparkles",
         notes: "Toggle Monthly ($14.99) or Annual ($139/yr = $11.58/mo)",
         needsVerify: true
@@ -354,6 +390,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Auto-Pay",
+        matchKeywords: ["PANDORA"],
         icon: "sparkles",
         notes: "Music streaming subscription",
         needsVerify: true
@@ -369,6 +406,8 @@ export function createInitialHouseholdSeed() {
         amount: 5.42,
         sinkingMonthly: 5.42,
         renewalAmount: 65.00,
+        goldAnnualAmount: 65.00,
+        execAnnualAmount: 130.00,
         sinkingSaved: 32.50,
         cadence: "annual",
         isCostcoToggleable: true,
@@ -402,7 +441,9 @@ export function createInitialHouseholdSeed() {
         targetBalance: 1800.00,
         sinkingSaved: 0,
         dueDay: 25,
+        isCashOutflowSinking: true,
         cadence: "monthly",
+        matchKeywords: ["CAPITAL ONE", "BEST BUY"],
         icon: "wallet",
         notes: "Monthly paydown target for Capital One / Best Buy balances",
         needsVerify: true

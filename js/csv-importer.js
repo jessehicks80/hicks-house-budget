@@ -1,19 +1,19 @@
 /**
- * Hicks Household Smart CSV Bank Statement Importer
- * - Full RFC-4180 CSV parser (handles quoted commas, multiline fields, BOM)
- * - Auto-detects Date, Description/Merchant, and Amount (or Debit/Credit) columns
- * - Smart Greenfield, IN / Hicks household keyword auto-categorizer
- * - Enforces GEMINI.md Scope Boundary: flags & unchecks side-hustle/business rows
- * - Deterministic duplicate detection against existing household ledger
+ * Hicks Household Smart CSV Bank & Credit Card Statement Importer
+ * - Hardened RFC-4180 parser (handles unquoted mid-field quotes like `JOES 12" PIZZA`, trailing minus, DR/CR)
+ * - Supports Single-Amount and Split Debit/Credit modes + Checking vs Credit Card sign modes
+ * - Distinguishes Payroll/Child-Support Income vs Refunds vs Internal Transfers
+ * - Auto-detects chronological sort order for exact closing Running Balance
+ * - Matches recurring bills for optional auto-reconciliation & blocks side-hustle scope
  */
 
-import { EXCLUDED_BUSINESS_KEYWORDS } from "./seed-data.js";
-import { roundCents } from "./scheduler.js";
+import { containsExcludedBusinessKeyword } from "./seed-data.js";
+import { roundCents, daysInMonth, findMatchingObligationForTransaction } from "./scheduler.js";
 
 const KEYWORD_RULES = [
-  { pattern: /\b(NEWREZ|RATE\s*MORTGAGE|GUARANTEED\s*RATE)\b/i, category: "Housing & Utilities", cleanMerchant: "Rate / Newrez Mortgage" },
-  { pattern: /\bNINESTAR\b.*\b(FIBER|INTERNET|BROADBAND)\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Fiber" },
-  { pattern: /\bNINESTAR\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect" },
+  { pattern: /\b(NEWREZ|RATE\s*MORTGAGE|GUARANTEED\s*RATE|SHELLPOINT)\b/i, category: "Housing & Utilities", cleanMerchant: "Rate / Newrez Mortgage" },
+  { pattern: /\bNINESTAR\b.*\b(FIBER|INTERNET|BROADBAND)\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Fiber Internet" },
+  { pattern: /\bNINESTAR\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Electric" },
   { pattern: /\b(CENTERPOINT|VECTREN)\b/i, category: "Housing & Utilities", cleanMerchant: "CenterPoint Energy" },
   { pattern: /\b(WASTE\s*MGMT|WASTE\s*MANAGEMENT)\b/i, category: "Housing & Utilities", cleanMerchant: "Waste Management Trash" },
   { pattern: /\b(CONNER\s*INS|CONNER\s*AGENCY)\b/i, category: "Insurance & Health", cleanMerchant: "Conner Insurance (2019 Rogue)" },
@@ -32,7 +32,7 @@ const KEYWORD_RULES = [
   { pattern: /\b(HOME\s*DEPOT|MENARDS|LOWE'?S|ACE\s*HARDWARE)\b/i, category: "Home & Hardware", cleanMerchant: null },
   { pattern: /\b(SPEEDWAY|SHELL|CASEY'?S|CIRCLE\s*K|GETGO|BP#|MARATHON|JIFFY\s*LUBE|DISCOUNT\s*TIRE|AUTOZONE)\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: null },
   { pattern: /\b(VANSICKLE|LEONHARD)\b/i, category: "Sinking Funds & Bulk Reserve", cleanMerchant: "Vansickle-Leonhard Bulk Beef" },
-  { pattern: /\b(CAPITAL\s*ONE|BEST\s*BUY\s*PMT|BEST\s*BUY\s*CARD)\b/i, category: "Credit Card Paydown", cleanMerchant: null }
+  { pattern: /\b(CAPITAL\s*ONE|BEST\s*BUY\s*PMT|BEST\s*BUY\s*CARD|BEST\s*BUY\s*AUTOPAY)\b/i, category: "Credit Card Paydown", cleanMerchant: null }
 ];
 
 export function normalizeMerchantToken(text) {
@@ -44,12 +44,15 @@ export function normalizeMerchantToken(text) {
 
 export function buildTransactionFingerprint(isoDate, amount, descriptionOrMerchant) {
   const cents = Math.round(Math.abs(Number(amount) || 0) * 100);
-  // Normalize common statement noise words so 'Rate / Newrez Mortgage' and 'NEWREZ MORTGAGE DRAFT ACH' can also match if identical merchant,
-  // while keeping distinct purchases separate.
   const norm = normalizeMerchantToken(descriptionOrMerchant);
   return `${isoDate}|${cents}|${norm}`;
 }
 
+/**
+ * Hardened RFC-4180 CSV parser:
+ * Only enters quoted mode when `"` appears at the start of an empty field (`field === ""`),
+ * preventing unquoted mid-field quotes like `JOES 12" PIZZA` from swallowing the rest of the file.
+ */
 export function parseRfc4180Csv(csvText) {
   const clean = String(csvText || "").replace(/^\uFEFF/, "").trim();
   if (!clean) return [];
@@ -67,13 +70,15 @@ export function parseRfc4180Csv(csvText) {
       if (ch === '"' && next === '"') {
         field += '"';
         i++;
-      } else if (ch === '"') {
+      } else if (ch === '"' && (next === "," || next === "\r" || next === "\n" || next === undefined)) {
         inQuotes = false;
+      } else if (ch === '"') {
+        field += '"';
       } else {
         field += ch;
       }
     } else {
-      if (ch === '"') {
+      if (ch === '"' && field.length === 0) {
         inQuotes = true;
       } else if (ch === ",") {
         row.push(field.trim());
@@ -111,15 +116,18 @@ export function detectCsvColumns(headerRow = []) {
     return fallbackIdx;
   };
 
-  const dateCol = findCol([/^transaction\s*date$/, /^posted\s*date$/, /\bdate\b/], 0);
+  const dateCol = findCol([/^transaction\s*date$/, /^posted\s*date$/, /^posting\s*date$/, /\bdate\b/], 0);
   const descCol = findCol([/^description$/, /^merchant/, /^payee$/, /\bmemo\b/, /\bname\b/, /\bdetails\b/], Math.min(1, headers.length - 1));
   const amountCol = findCol([/^amount$/, /^transaction\s*amount$/, /\bamount\b/], -1);
-  const debitCol = findCol([/^debit$/, /^withdrawal/, /^charge/], -1);
-  const creditCol = findCol([/^credit$/, /^deposit/], -1);
+  const debitCol = findCol([/^debits?$/, /^debit\s*amount$/, /^withdrawals?$/, /^outflows?$/, /^charges?$/], -1);
+  const creditCol = findCol([/^credits?$/, /^credit\s*amount$/, /^deposits?$/, /^inflows?$/], -1);
   const balanceCol = findCol([/^balance$/, /^running\s*bal/, /^available\s*bal/, /\bbalance\b/], -1);
+
+  const isSplitMode = debitCol !== -1 && creditCol !== -1 && amountCol === -1;
 
   return {
     headers,
+    mode: isSplitMode ? "split" : "single",
     dateCol,
     descCol,
     amountCol: amountCol !== -1 ? amountCol : (debitCol !== -1 ? debitCol : Math.min(2, headers.length - 1)),
@@ -133,10 +141,17 @@ export function normalizeDateToIso(rawDate) {
   const str = String(rawDate || "").trim();
   if (!str) return null;
 
-  // YYYY-MM-DD or YYYY/MM/DD
+  const validateYmd = (y, m, d) => {
+    if (y < 1990 || y > 2100 || m < 1 || m > 12) return null;
+    const maxD = daysInMonth(y, m);
+    if (d < 1 || d > maxD) return null;
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  };
+
+  // YYYY-MM-DD or ISO timestamp
   const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
   if (isoMatch) {
-    return `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, "0")}-${String(isoMatch[3]).padStart(2, "0")}`;
+    return validateYmd(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
   }
 
   // MM/DD/YYYY or MM-DD-YY
@@ -144,12 +159,15 @@ export function normalizeDateToIso(rawDate) {
   if (usMatch) {
     let year = Number(usMatch[3]);
     if (year < 100) year += 2000;
-    return `${year}-${String(usMatch[1]).padStart(2, "0")}-${String(usMatch[2]).padStart(2, "0")}`;
+    return validateYmd(year, Number(usMatch[1]), Number(usMatch[2]));
   }
 
   const parsed = new Date(str);
   if (!Number.isNaN(parsed.getTime())) {
-    return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
+    if (/Z$|[+-]\d{2}:?\d{2}$/.test(str)) {
+      return validateYmd(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, parsed.getUTCDate());
+    }
+    return validateYmd(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
   }
   return null;
 }
@@ -159,34 +177,42 @@ export function parseCurrencyAmount(rawVal) {
   let str = String(rawVal).trim();
   if (!str) return NaN;
 
-  let isParenNegative = false;
+  let forceNegative = false;
   if (str.startsWith("(") && str.endsWith(")")) {
-    isParenNegative = true;
+    forceNegative = true;
     str = str.slice(1, -1);
+  } else if (str.endsWith("-")) {
+    forceNegative = true;
+    str = str.slice(0, -1);
+  } else if (/\bDR\b$/i.test(str)) {
+    forceNegative = true;
+    str = str.replace(/\bDR\b$/i, "");
+  } else if (/\bCR\b$/i.test(str)) {
+    str = str.replace(/\bCR\b$/i, "");
   }
+
   str = str.replace(/[$,\s]/g, "");
   const num = Number(str);
   if (Number.isNaN(num)) return NaN;
-  return isParenNegative ? -Math.abs(num) : num;
+  return forceNegative ? -Math.abs(num) : num;
 }
 
 export function categorizeStatementDescription(description, amount = 0) {
   const desc = String(description || "").trim();
   const upper = desc.toUpperCase();
 
-  // 1. Check GEMINI.md Business Scope Boundary FIRST
-  for (const kw of EXCLUDED_BUSINESS_KEYWORDS) {
-    if (upper.includes(kw)) {
-      return {
-        category: "Excluded Business Scope",
-        cleanMerchant: desc,
-        isExcludedBusiness: true,
-        matchedRule: kw
-      };
-    }
+  // 1. Strict GEMINI.md Business Scope Boundary (including spaceless/truncated strings)
+  const bizHit = containsExcludedBusinessKeyword(desc);
+  if (bizHit) {
+    return {
+      category: "Excluded Business Scope",
+      cleanMerchant: desc,
+      isExcludedBusiness: true,
+      matchedRule: bizHit
+    };
   }
 
-  // 2. Special NineStar disambiguation ($109.50 Fiber vs ~$333 Electric)
+  // 2. NineStar disambiguation ($109.50 Fiber vs ~$333 Electric)
   if (upper.includes("NINESTAR")) {
     if (upper.includes("FIBER") || upper.includes("INTERNET") || (amount >= 95 && amount <= 130)) {
       return {
@@ -204,8 +230,8 @@ export function categorizeStatementDescription(description, amount = 0) {
     };
   }
 
-  // 3. Special Amazon subscribe & save Bubba wet food ($45 pack proximity)
-  if (/\b(AMZN|AMAZON)\b/i.test(upper) && (upper.includes("DOG") || upper.includes("PET") || Math.abs(amount - 45) <= 2.5)) {
+  // 3. Amazon subscribe & save Bubba wet food ($45 pack proximity)
+  if (/\b(AMZN|AMAZON)\b/i.test(upper) && (upper.includes("DOG") || upper.includes("PET") || upper.includes("BUBBA") || Math.abs(amount - 45) <= 2.5)) {
     return {
       category: "Pets (Bubba, Lylee & Dash)",
       cleanMerchant: "Amazon (Bubba Wet Food S&S)",
@@ -234,6 +260,17 @@ export function categorizeStatementDescription(description, amount = 0) {
   };
 }
 
+function classifyCreditRow(rawDescription) {
+  const desc = String(rawDescription || "");
+  if (/\b(TRANSFER\s*(FROM|TO)|ONLINE\s*XFER|SAVINGS\s*XFER|PAYMENT\s*-?\s*THANK\s*YOU|AUTOPAY\s*PYMT|CARDMEMBER\s*SERV)\b/i.test(desc)) {
+    return "transfer";
+  }
+  if (/\b(REFUND|RETURN|REVERSAL|REBATE|MERCHANDISE\s*CREDIT)\b/i.test(desc)) {
+    return "refund";
+  }
+  return "payroll";
+}
+
 function prettifyMerchant(raw) {
   return String(raw || "Merchant")
     .replace(/\s+#?\d{3,}.*$/, "")
@@ -243,35 +280,47 @@ function prettifyMerchant(raw) {
 }
 
 /**
- * Full pipeline: parses CSV string, maps columns, categorizes, flags business exclusions & duplicates.
+ * Full pipeline: parses CSV string, maps columns, categorizes, flags business exclusions,
+ * classifies payroll vs refunds vs transfers, and detects chronological closing balance.
  */
-export function analyzeCsvStatement(csvText, existingTransactions = [], columnOverrides = null) {
+export function analyzeCsvStatement(csvText, existingTransactions = [], columnOverrides = null, obligations = []) {
   const allRows = parseRfc4180Csv(csvText);
   if (allRows.length < 2) {
-    return { headers: [], mapping: null, rows: [], stats: { total: 0, ready: 0, duplicates: 0, excluded: 0 } };
+    return {
+      headers: [],
+      mapping: null,
+      rows: [],
+      detectedBalance: null,
+      stats: { total: 0, ready: 0, duplicates: 0, excluded: 0, detectedDepositsTotal: 0, detectedRefundsTotal: 0 }
+    };
   }
 
   const detected = detectCsvColumns(allRows[0]);
   const mapping = columnOverrides ? { ...detected, ...columnOverrides } : detected;
+  const accountSignMode = mapping.accountSignMode || "auto"; // 'auto' | 'checking' | 'credit_card'
 
-  // Build existing fingerprint lookup + loose same-date/same-cents lookup for bill-paid items
   const existingFingerprints = new Set(
     existingTransactions.map((tx) => tx.fingerprint || buildTransactionFingerprint(tx.date, tx.amount, tx.merchant))
   );
-  const existingDateCents = new Set(
-    existingTransactions.map((tx) => `${tx.date}|${Math.round(Math.abs(Number(tx.amount) || 0) * 100)}`)
+  const existingBillMonthSet = new Set(
+    existingTransactions
+      .filter((tx) => tx.linkedBillId && tx.date)
+      .map((tx) => `${tx.date.slice(0, 7)}|${tx.linkedBillId}|${Math.round(Math.abs(Number(tx.amount) || 0) * 100)}`)
   );
   const batchFingerprints = new Set();
 
   const dataRows = allRows.slice(1);
 
-  // Smart sign-convention detector:
-  // - Bank Checking exports use negative (-45.00) for debits/purchases and positive (+2450.00) for payroll/deposits.
-  // - Credit Card exports often use positive (+45.00) for charges and negative (-500.00 "PAYMENT THANK YOU") for payments.
+  // Determine chronological sort order (ascending oldest->newest vs descending newest->oldest)
+  const validDates = dataRows.map((r) => normalizeDateToIso(r[mapping.dateCol])).filter(Boolean);
+  const isChronologicalAscending =
+    validDates.length >= 2 && validDates[0] <= validDates[validDates.length - 1];
+
+  // Smart sign-convention detector (CS-1 fix: never invert negative checking outflows on "ONLINE PAYMENT")
   let negativeCount = 0;
   let positiveCount = 0;
-  let positiveDepositKeywordHits = 0;
-  let negativePaymentKeywordHits = 0;
+  let positivePayrollHits = 0;
+  let negativeCcThankYouHits = 0;
 
   dataRows.forEach((r) => {
     const val = parseCurrencyAmount(r[mapping.amountCol]);
@@ -279,35 +328,56 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     if (Number.isNaN(val) || val === 0) return;
     if (val < 0) {
       negativeCount++;
-      if (/\b(PAYMENT\s*-?\s*THANK|AUTOPAY\s*PMT|ONLINE\s*PAYMENT|CREDIT\s*BALANCE|REFUND)\b/i.test(desc)) {
-        negativePaymentKeywordHits++;
+      if (/\b(PAYMENT\s*-?\s*THANK\s*YOU|PYMT\s*-?\s*THANK|CREDIT\s*BALANCE\s*REFUND)\b/i.test(desc)) {
+        negativeCcThankYouHits++;
       }
     } else {
       positiveCount++;
-      if (/\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|ACH\s*CREDIT|MOBILE\s*DEPOSIT|DEPOSIT|INTEREST\s*PAID)\b/i.test(desc)) {
-        positiveDepositKeywordHits++;
+      if (/\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|CHILD\s*SUPP|IN\s*CS\s*DISB|ACH\s*CREDIT|MOBILE\s*DEPOSIT|INTEREST\s*PAID)\b/i.test(desc)) {
+        positivePayrollHits++;
       }
     }
   });
 
-  const bankNegativeDebitConvention =
-    positiveDepositKeywordHits > 0 ||
-    (negativeCount > 0 && negativeCount >= positiveCount && negativePaymentKeywordHits === 0);
+  let bankNegativeDebitConvention = true;
+  if (accountSignMode === "checking") {
+    bankNegativeDebitConvention = true;
+  } else if (accountSignMode === "credit_card") {
+    bankNegativeDebitConvention = negativeCount > positiveCount && negativeCcThankYouHits === 0;
+  } else {
+    if (negativeCount === 0) {
+      bankNegativeDebitConvention = false;
+    } else if (positivePayrollHits > 0) {
+      bankNegativeDebitConvention = true;
+    } else if (negativeCcThankYouHits > 0 && positiveCount > negativeCount) {
+      bankNegativeDebitConvention = false;
+    } else {
+      bankNegativeDebitConvention = negativeCount >= positiveCount;
+    }
+  }
 
   const parsedRows = [];
   let detectedBalance = null;
   let detectedDepositsTotal = 0;
+  let detectedRefundsTotal = 0;
+
+  const useSplitColumns =
+    mapping.mode === "split" && mapping.debitCol !== -1 && mapping.creditCol !== -1;
 
   dataRows.forEach((cols, idx) => {
     const isoDate = normalizeDateToIso(cols[mapping.dateCol]);
     const rawDescription = String(cols[mapping.descCol] || "").trim();
     if (!isoDate || !rawDescription) return;
 
-    // Extract running bank balance if the CSV has a Balance column (keep the newest date, or first row on tie since banks list newest-first)
+    // Closing Running Balance extractor honoring sort order (CS-5 fix)
     if (mapping.balanceCol !== undefined && mapping.balanceCol !== -1 && cols[mapping.balanceCol] !== undefined) {
       const balVal = parseCurrencyAmount(cols[mapping.balanceCol]);
       if (!Number.isNaN(balVal)) {
-        if (!detectedBalance || isoDate > detectedBalance.isoDate) {
+        if (
+          !detectedBalance ||
+          isoDate > detectedBalance.isoDate ||
+          (isChronologicalAscending && isoDate === detectedBalance.isoDate)
+        ) {
           detectedBalance = { amount: roundCents(balVal), isoDate };
         }
       }
@@ -316,7 +386,7 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     let amount = NaN;
     let isDepositOrCredit = false;
 
-    if (mapping.debitCol !== -1 && mapping.creditCol !== -1 && !columnOverrides?.amountCol) {
+    if (useSplitColumns) {
       const deb = parseCurrencyAmount(cols[mapping.debitCol]);
       const cred = parseCurrencyAmount(cols[mapping.creditCol]);
       if (!Number.isNaN(deb) && Math.abs(deb) > 0) {
@@ -340,25 +410,34 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     if (Number.isNaN(amount) || amount <= 0) return;
     amount = roundCents(amount);
 
-    // Always treat explicit payroll/direct-deposit rows as income credits rather than household expenses
-    if (/\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|ACH\s*CREDIT|MOBILE\s*DEPOSIT)\b/i.test(rawDescription)) {
+    if (/\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|CHILD\s*SUPP|ACH\s*CREDIT|MOBILE\s*DEPOSIT)\b/i.test(rawDescription)) {
       isDepositOrCredit = true;
     }
 
+    let creditKind = null;
     if (isDepositOrCredit) {
-      detectedDepositsTotal = roundCents(detectedDepositsTotal + amount);
+      creditKind = classifyCreditRow(rawDescription);
+      if (creditKind === "payroll") {
+        detectedDepositsTotal = roundCents(detectedDepositsTotal + amount);
+      } else if (creditKind === "refund") {
+        detectedRefundsTotal = roundCents(detectedRefundsTotal + amount);
+      }
     }
 
     const catInfo = categorizeStatementDescription(rawDescription, amount);
+    const matchedOb = !isDepositOrCredit && !catInfo.isExcludedBusiness
+      ? findMatchingObligationForTransaction({ merchant: catInfo.cleanMerchant, description: rawDescription, amount }, obligations)
+      : null;
+
     const fpRaw = buildTransactionFingerprint(isoDate, amount, rawDescription);
     const fpClean = buildTransactionFingerprint(isoDate, amount, catInfo.cleanMerchant);
-    const dateCentsKey = `${isoDate}|${Math.round(amount * 100)}`;
+    const billMonthKey = matchedOb ? `${isoDate.slice(0, 7)}|${matchedOb.id}|${Math.round(amount * 100)}` : null;
 
     const isExactDup =
       existingFingerprints.has(fpRaw) ||
       existingFingerprints.has(fpClean) ||
       batchFingerprints.has(fpRaw) ||
-      (catInfo.cleanMerchant.includes("Newrez") && existingDateCents.has(dateCentsKey));
+      Boolean(billMonthKey && existingBillMonthSet.has(billMonthKey));
 
     batchFingerprints.add(fpRaw);
 
@@ -370,10 +449,12 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
       rawDescription,
       cleanMerchant: catInfo.cleanMerchant,
       amount,
-      category: catInfo.isExcludedBusiness ? "Groceries & Household" : catInfo.category,
+      category: catInfo.category,
       matchedRule: catInfo.matchedRule,
+      matchedBillId: matchedOb ? matchedOb.id : null,
       isExcludedBusiness: catInfo.isExcludedBusiness,
       isDepositOrCredit,
+      creditKind,
       isDuplicate: isExactDup,
       selected: shouldSelect,
       fingerprint: fpRaw
@@ -385,7 +466,8 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     ready: parsedRows.filter((r) => r.selected).length,
     duplicates: parsedRows.filter((r) => r.isDuplicate).length,
     excluded: parsedRows.filter((r) => r.isExcludedBusiness || r.isDepositOrCredit).length,
-    detectedDepositsTotal
+    detectedDepositsTotal,
+    detectedRefundsTotal
   };
 
   return { headers: detected.headers, mapping, rows: parsedRows, stats, detectedBalance };
