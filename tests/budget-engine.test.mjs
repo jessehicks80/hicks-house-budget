@@ -143,3 +143,30 @@ test("Google Sign-In Allowlist strictly authorizes Jesse & Laurie and rejects al
   assert.equal(resolveHouseholdMemberByEmail("layzylounge@gmail.com"), null);
   assert.equal(resolveHouseholdMemberByEmail(""), null);
 });
+
+test("Bank Balance tracker computes Projected EOM Cash & CSV Importer detects Running Balance + Deposits", () => {
+  const seed = createInitialHouseholdSeed();
+  seed.profile.bankAccounts = [
+    { id: "acct-checking", name: "Primary Household Checking", type: "checking", balance: 3500.00, updatedDate: "2026-11-27", needsVerify: false },
+    { id: "acct-savings", name: "Household Savings / Reserve", type: "savings", balance: 1000.00, updatedDate: "2026-11-27", needsVerify: false }
+  ];
+
+  const novSummary = computeMonthlySummary(seed, "2026-11", "2026-11-27");
+  assert.equal(novSummary.totalBankBalance, 4500.00);
+  // Nov Fixed Bills = $2,612.93; Mortgage ($1,728.32) is already paid -> Unpaid left = $884.61
+  assert.equal(novSummary.unpaidFixedBillsRemaining, 884.61);
+  // Projected EOM Bank Balance = $4,500.00 - $884.61 = $3,615.39
+  assert.equal(novSummary.projectedEomBankBalance, 3615.39);
+
+  const csvWithBalance = [
+    "Date,Description,Amount,Running Balance",
+    "2026-11-20,DIRECT DEPOSIT PAYROLL,2450.00,5120.40",
+    "2026-11-24,KROGER #0912 GREENFIELD,-142.10,4978.30"
+  ].join("\n");
+
+  const parsed = analyzeCsvStatement(csvWithBalance, []);
+  assert.ok(parsed.detectedBalance);
+  assert.equal(parsed.detectedBalance.amount, 4978.30);
+  assert.equal(parsed.detectedBalance.isoDate, "2026-11-24");
+  assert.equal(parsed.stats.detectedDepositsTotal, 2450.00);
+});

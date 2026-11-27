@@ -116,6 +116,7 @@ export function detectCsvColumns(headerRow = []) {
   const amountCol = findCol([/^amount$/, /^transaction\s*amount$/, /\bamount\b/], -1);
   const debitCol = findCol([/^debit$/, /^withdrawal/, /^charge/], -1);
   const creditCol = findCol([/^credit$/, /^deposit/], -1);
+  const balanceCol = findCol([/^balance$/, /^running\s*bal/, /^available\s*bal/, /\bbalance\b/], -1);
 
   return {
     headers,
@@ -123,7 +124,8 @@ export function detectCsvColumns(headerRow = []) {
     descCol,
     amountCol: amountCol !== -1 ? amountCol : (debitCol !== -1 ? debitCol : Math.min(2, headers.length - 1)),
     debitCol,
-    creditCol
+    creditCol,
+    balanceCol
   };
 }
 
@@ -263,20 +265,53 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
 
   const dataRows = allRows.slice(1);
 
-  // Detect sign convention: in many bank exports charges are negative (-45.00) and deposits positive (+2100.00);
-  // in credit card exports charges are positive (45.00) and payments negative (-500.00).
-  const rawNums = dataRows
-    .map((r) => parseCurrencyAmount(r[mapping.amountCol]))
-    .filter((n) => !Number.isNaN(n) && n !== 0);
-  const negativeCount = rawNums.filter((n) => n < 0).length;
-  const bankNegativeDebitConvention = negativeCount > rawNums.length / 2;
+  // Smart sign-convention detector:
+  // - Bank Checking exports use negative (-45.00) for debits/purchases and positive (+2450.00) for payroll/deposits.
+  // - Credit Card exports often use positive (+45.00) for charges and negative (-500.00 "PAYMENT THANK YOU") for payments.
+  let negativeCount = 0;
+  let positiveCount = 0;
+  let positiveDepositKeywordHits = 0;
+  let negativePaymentKeywordHits = 0;
+
+  dataRows.forEach((r) => {
+    const val = parseCurrencyAmount(r[mapping.amountCol]);
+    const desc = String(r[mapping.descCol] || "");
+    if (Number.isNaN(val) || val === 0) return;
+    if (val < 0) {
+      negativeCount++;
+      if (/\b(PAYMENT\s*-?\s*THANK|AUTOPAY\s*PMT|ONLINE\s*PAYMENT|CREDIT\s*BALANCE|REFUND)\b/i.test(desc)) {
+        negativePaymentKeywordHits++;
+      }
+    } else {
+      positiveCount++;
+      if (/\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|ACH\s*CREDIT|MOBILE\s*DEPOSIT|DEPOSIT|INTEREST\s*PAID)\b/i.test(desc)) {
+        positiveDepositKeywordHits++;
+      }
+    }
+  });
+
+  const bankNegativeDebitConvention =
+    positiveDepositKeywordHits > 0 ||
+    (negativeCount > 0 && negativeCount >= positiveCount && negativePaymentKeywordHits === 0);
 
   const parsedRows = [];
+  let detectedBalance = null;
+  let detectedDepositsTotal = 0;
 
   dataRows.forEach((cols, idx) => {
     const isoDate = normalizeDateToIso(cols[mapping.dateCol]);
     const rawDescription = String(cols[mapping.descCol] || "").trim();
     if (!isoDate || !rawDescription) return;
+
+    // Extract running bank balance if the CSV has a Balance column (keep the newest date, or first row on tie since banks list newest-first)
+    if (mapping.balanceCol !== undefined && mapping.balanceCol !== -1 && cols[mapping.balanceCol] !== undefined) {
+      const balVal = parseCurrencyAmount(cols[mapping.balanceCol]);
+      if (!Number.isNaN(balVal)) {
+        if (!detectedBalance || isoDate > detectedBalance.isoDate) {
+          detectedBalance = { amount: roundCents(balVal), isoDate };
+        }
+      }
+    }
 
     let amount = NaN;
     let isDepositOrCredit = false;
@@ -304,6 +339,15 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
 
     if (Number.isNaN(amount) || amount <= 0) return;
     amount = roundCents(amount);
+
+    // Always treat explicit payroll/direct-deposit rows as income credits rather than household expenses
+    if (/\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|ACH\s*CREDIT|MOBILE\s*DEPOSIT)\b/i.test(rawDescription)) {
+      isDepositOrCredit = true;
+    }
+
+    if (isDepositOrCredit) {
+      detectedDepositsTotal = roundCents(detectedDepositsTotal + amount);
+    }
 
     const catInfo = categorizeStatementDescription(rawDescription, amount);
     const fpRaw = buildTransactionFingerprint(isoDate, amount, rawDescription);
@@ -340,8 +384,9 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     total: parsedRows.length,
     ready: parsedRows.filter((r) => r.selected).length,
     duplicates: parsedRows.filter((r) => r.isDuplicate).length,
-    excluded: parsedRows.filter((r) => r.isExcludedBusiness || r.isDepositOrCredit).length
+    excluded: parsedRows.filter((r) => r.isExcludedBusiness || r.isDepositOrCredit).length,
+    detectedDepositsTotal
   };
 
-  return { headers: detected.headers, mapping, rows: parsedRows, stats };
+  return { headers: detected.headers, mapping, rows: parsedRows, stats, detectedBalance };
 }

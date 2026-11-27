@@ -378,6 +378,22 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
   const fixedBillsPaidTotal = roundCents(
     fixedBills.reduce((sum, b) => sum + (b.isPaid ? Number(b.paidAmount ?? b.effectiveAmount) : 0), 0)
   );
+  const unpaidFixedBillsRemaining = roundCents(
+    fixedBills.reduce((sum, b) => sum + (!b.isPaid ? b.effectiveAmount : 0), 0)
+  );
+
+  // Bank Accounts Cash on Hand + Projected End-of-Month Balance
+  // (Cleared CSV transactions are ALREADY reflected in today's bank balance, so EOM Cash = Current Bank Balance - Unpaid Bills Left!)
+  const bankAccounts = Array.isArray(profile?.bankAccounts) ? profile.bankAccounts : [];
+  const checkingBalance = roundCents(
+    bankAccounts.filter((a) => a.type === "checking").reduce((s, a) => s + (Number(a.balance) || 0), 0)
+  );
+  const savingsBalance = roundCents(
+    bankAccounts.filter((a) => a.type !== "checking").reduce((s, a) => s + (Number(a.balance) || 0), 0)
+  );
+  const totalBankBalance = roundCents(checkingBalance + savingsBalance);
+  const hasBankBalanceConfigured = bankAccounts.some((a) => !a.needsVerify || Number(a.balance) !== 0);
+  const projectedEomBankBalance = roundCents(totalBankBalance - unpaidFixedBillsRemaining);
 
   const sinkingFundsTotal = roundCents(
     sinkingFunds.reduce((sum, s) => sum + s.effectiveAmount, 0)
@@ -446,6 +462,12 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     budgetCaps,
     fixedBillsTotal,
     fixedBillsPaidTotal,
+    unpaidFixedBillsRemaining,
+    checkingBalance,
+    savingsBalance,
+    totalBankBalance,
+    hasBankBalanceConfigured,
+    projectedEomBankBalance,
     sinkingFundsTotal,
     variableBudgetCapTotal,
     variableActualTotal,

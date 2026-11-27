@@ -52,12 +52,34 @@ export const QUICK_ADD_MERCHANT_PRESETS = [
   { label: "Home Depot/Menards", merchant: "Home Depot / Menards", category: "Home & Hardware", hint: "Home Upkeep & Repairs" }
 ];
 
+export function createDefaultBankAccounts() {
+  return [
+    {
+      id: "acct-checking",
+      name: "Primary Household Checking",
+      type: "checking",
+      balance: 0,
+      updatedDate: "2026-11-27",
+      needsVerify: true
+    },
+    {
+      id: "acct-savings",
+      name: "Household Savings / Reserve",
+      type: "savings",
+      balance: 0,
+      updatedDate: "2026-11-27",
+      needsVerify: false
+    }
+  ];
+}
+
 export function createInitialHouseholdSeed() {
   return {
     profile: {
       householdName: "Hicks Household Financial Command Center",
       location: "Greenfield, IN",
       activeVehicle: ACTIVE_VEHICLE,
+      bankAccounts: createDefaultBankAccounts(),
       incomeStreams: [
         {
           id: "inc-jesse",

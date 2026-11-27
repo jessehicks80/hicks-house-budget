@@ -207,6 +207,14 @@ function renderApp(snapshot) {
 function renderKpiCards(summary, data) {
   const grid = document.getElementById("kpi-summary-grid");
   const incomeNeedsVerify = (data.profile.incomeStreams || []).some((s) => s.needsVerify);
+  const bankNeedsSet = !summary.hasBankBalanceConfigured;
+
+  const bankBarVar = bankNeedsSet
+    ? "var(--accent-warn)"
+    : summary.projectedEomBankBalance >= 0
+    ? "var(--accent-ok)"
+    : "var(--accent-alert)";
+
   const netColorVar =
     summary.netProjectedRemaining < 0
       ? "var(--accent-alert)"
@@ -216,10 +224,26 @@ function renderKpiCards(summary, data) {
 
   const laurieNote =
     summary.monthKey < "2027-01"
-      ? "Laurie Ins. ($353.89) starts Jan 1"
-      : "Includes Laurie Ins. ($353.89)";
+      ? "Laurie Ins. starts Jan 1"
+      : "Incl. Laurie Ins. ($353.89)";
 
   grid.innerHTML = `
+    <article class="kpi-card" style="--kpi-bar: ${bankBarVar}">
+      <div class="kpi-label">
+        <span>Bank Balance</span>
+        <button type="button" class="pill ${bankNeedsSet ? "pill-warn" : "pill-ok"} pill-interactive" data-action="edit-bank-balance">
+          ${bankNeedsSet ? "+ Set Balance" : "Update Cash"}
+        </button>
+      </div>
+      <div class="kpi-value mono-num">${usd(summary.totalBankBalance)}</div>
+      <div class="kpi-foot">
+        <span>${bankNeedsSet ? "Click to enter/upload" : `Chk ${usd(summary.checkingBalance)}`}</span>
+        <span class="mono-num" style="color:${summary.projectedEomBankBalance >= 0 ? "var(--accent-ok)" : "var(--accent-alert)"}">
+          EOM: ${usd(summary.projectedEomBankBalance)}
+        </span>
+      </div>
+    </article>
+
     <article class="kpi-card" style="--kpi-bar: var(--accent-ok)">
       <div class="kpi-label">
         <span>Monthly Income</span>
@@ -229,7 +253,7 @@ function renderKpiCards(summary, data) {
       </div>
       <div class="kpi-value mono-num">${usd(summary.monthlyIncome)}</div>
       <div class="kpi-foot">
-        <span>Jesse + Laurie Net Pool</span>
+        <span>Jesse + Laurie Pool</span>
         <span>${(data.profile.incomeStreams || []).length} streams</span>
       </div>
     </article>
@@ -237,7 +261,7 @@ function renderKpiCards(summary, data) {
     <article class="kpi-card" style="--kpi-bar: var(--accent-primary)">
       <div class="kpi-label">
         <span>Fixed Bills Total</span>
-        <span class="pill pill-neutral">${summary.fixedBills.filter((b) => !b.isBeforeEffectiveStart).length} active</span>
+        <span class="pill pill-neutral">${usd(summary.unpaidFixedBillsRemaining)} left</span>
       </div>
       <div class="kpi-value mono-num">${usd(summary.fixedBillsTotal)}</div>
       <div class="kpi-foot">
@@ -260,31 +284,32 @@ function renderKpiCards(summary, data) {
 
     <article class="kpi-card" style="--kpi-bar: var(--chart-5)">
       <div class="kpi-label">
-        <span>Sinking Funds Reserved</span>
+        <span>Sinking Reserved</span>
         <span class="pill pill-ok">Rogue $99.33/mo</span>
       </div>
       <div class="kpi-value mono-num">${usd(summary.sinkingFundsTotal)}</div>
       <div class="kpi-foot">
-        <span>Auto Ins • Beef • Costco • CC</span>
+        <span>Auto • Beef • Costco</span>
         <span>${summary.sinkingFunds.length} funds</span>
       </div>
     </article>
 
     <article class="kpi-card" style="--kpi-bar: ${netColorVar}">
       <div class="kpi-label">
-        <span>Net Monthly Remaining</span>
+        <span>Monthly Cash Flow</span>
         <span class="pill ${summary.netProjectedRemaining >= 0 ? "pill-ok" : "pill-alert"}">
-          ${summary.netProjectedRemaining >= 0 ? "Surplus" : "Deficit"}
+          ${summary.netProjectedRemaining >= 0 ? "Surplus" : "Over Cap"}
         </span>
       </div>
       <div class="kpi-value mono-num" style="color:${netColorVar}">${usd(summary.netProjectedRemaining)}</div>
       <div class="kpi-foot">
-        <span>After caps &amp; reserves</span>
-        <span>Cash left: ${usd(summary.netActualCashRemaining)}</span>
+        <span>Income − Outflow</span>
+        <span>${summary.hasBankBalanceConfigured ? `Bank EOM: ${usd(summary.projectedEomBankBalance)}` : `Net: ${usd(summary.netActualCashRemaining)}`}</span>
       </div>
     </article>
   `;
 
+  grid.querySelector('[data-action="edit-bank-balance"]')?.addEventListener("click", () => openBankBalanceModal());
   grid.querySelector('[data-action="edit-income"]')?.addEventListener("click", () => openIncomeModal());
 }
 
@@ -936,6 +961,9 @@ function renderCsvImporterView(snapshot) {
           <p class="card-subtitle">Auto-detects Date, Description &amp; Amount • Maps Greenfield merchants • Blocks side-hustle scope &amp; duplicates</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn tap-target" id="btn-importer-bank-balance">
+            ${icon("wallet", 16)} <span>Set / Upload Bank Balance</span>
+          </button>
           <button type="button" class="btn btn-sage tap-target" id="btn-load-sample-csv">
             ${icon("sparkles", 16)} <span>Load Greenfield Sample CSV</span>
           </button>
@@ -968,9 +996,12 @@ function renderCsvImporterView(snapshot) {
     csvPreviewState = analyzeCsvStatement(csvText, snapshot.data.transactions);
     csvPreviewState.rawText = csvText;
     csvPreviewState.loggedBy = store.getDefaultMember();
+    csvPreviewState.applyDetectedBalance = Boolean(csvPreviewState.detectedBalance);
     renderCsvImporterView(store.getSnapshot());
     showToast(`Parsed ${csvPreviewState.stats.total} rows (${csvPreviewState.stats.ready} ready to import)`);
   };
+
+  container.querySelector("#btn-importer-bank-balance")?.addEventListener("click", () => openBankBalanceModal());
 
   dropzone.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -1031,9 +1062,26 @@ function renderCsvImporterView(snapshot) {
       csvPreviewState.loggedBy = e.target.value;
     });
 
+    container.querySelector("#csv-apply-detected-balance")?.addEventListener("change", (e) => {
+      csvPreviewState.applyDetectedBalance = e.target.checked;
+    });
+
+    container.querySelector("#btn-apply-csv-deposits")?.addEventListener("click", async () => {
+      const depTotal = csvPreviewState?.stats?.detectedDepositsTotal || 0;
+      if (depTotal > 0) {
+        await store.updateIncomeStreams([
+          { id: "inc-jesse", member: "Jesse", label: "Imported Bank Statement Deposits", amount: depTotal, cadence: "monthly" }
+        ]);
+        showToast(`Monthly Income updated to ${usd(depTotal)} from CSV deposits!`);
+      }
+    });
+
     container.querySelector("#btn-commit-csv-import")?.addEventListener("click", async () => {
       const selectedRows = csvPreviewState.rows.filter((r) => r.selected);
-      const count = await store.batchImportTransactions(selectedRows, csvPreviewState.loggedBy || "Jesse");
+      if (csvPreviewState.applyDetectedBalance && csvPreviewState.detectedBalance) {
+        await store.setCheckingBalance(csvPreviewState.detectedBalance.amount, csvPreviewState.detectedBalance.isoDate);
+      }
+      const count = await store.batchImportTransactions(selectedRows, csvPreviewState.loggedBy || store.getDefaultMember());
       csvPreviewState = null;
       showToast(`Imported ${count} household transactions!`);
       store.setActiveTab("dashboard");
@@ -1042,12 +1090,36 @@ function renderCsvImporterView(snapshot) {
 }
 
 function renderCsvPreviewTableHtml(preview) {
-  const { headers, mapping, rows, stats } = preview;
+  const { headers, mapping, rows, stats, detectedBalance } = preview;
   const headerOptions = (selectedIdx) =>
     headers.map((h, i) => `<option value="${i}" ${i === selectedIdx ? "selected" : ""}>${escapeHtml(h || `Column ${i + 1}`)}</option>`).join("");
 
   return `
     <div style="margin-top:20px">
+      ${
+        detectedBalance
+          ? `
+          <div style="background:color-mix(in srgb, var(--accent-ok) 15%, var(--bg-elevated));border:1px solid var(--accent-ok);padding:12px 14px;border-radius:12px;margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
+            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:0.86rem">
+              <input type="checkbox" id="csv-apply-detected-balance" ${preview.applyDetectedBalance ? "checked" : ""} style="width:20px;height:20px" />
+              <span><strong>Detected Bank Running Balance:</strong> Update Primary Checking Balance to <strong class="mono-num">${usd(detectedBalance.amount)}</strong> (as of ${escapeHtml(detectedBalance.isoDate)})</span>
+            </label>
+          </div>
+        `
+          : ""
+      }
+
+      ${
+        stats.detectedDepositsTotal > 0
+          ? `
+          <div style="background:var(--bg-elevated);border:1px solid var(--border-strong);padding:11px 14px;border-radius:12px;margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:0.84rem">
+            <span>💡 Detected <strong class="mono-num">${usd(stats.detectedDepositsTotal)}</strong> in Paychecks / Credits in this CSV (excluded from expenses).</span>
+            <button type="button" class="btn btn-sm btn-sage" id="btn-apply-csv-deposits">Apply ${usd(stats.detectedDepositsTotal)} as Monthly Income</button>
+          </div>
+        `
+          : ""
+      }
+
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px">
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           <span class="pill pill-neutral">${stats.total} Rows Parsed</span>
@@ -1409,6 +1481,138 @@ function openEditObligationModal(billId) {
 }
 
 /* 4. Household Income / Paycheck Schedule Editor */
+function openBankBalanceModal() {
+  const snap = store.getSnapshot();
+  const accounts = snap.data.profile.bankAccounts || [];
+  const checking = accounts.find((a) => a.type === "checking") || {
+    id: "acct-checking",
+    name: "Primary Household Checking",
+    type: "checking",
+    balance: 0,
+    updatedDate: snap.todayIso
+  };
+  const savings = accounts.find((a) => a.type !== "checking") || {
+    id: "acct-savings",
+    name: "Household Savings / Reserve",
+    type: "savings",
+    balance: 0,
+    updatedDate: snap.todayIso
+  };
+
+  showModalHtml(`
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3 style="margin:0;font-size:1.08rem">${icon("wallet", 18)} Household Bank Account Balances</h3>
+      <button type="button" class="btn btn-sm" data-close-modal="1">${icon("x", 16)}</button>
+    </div>
+
+    <p style="font-size:0.82rem;color:var(--text-secondary);margin-top:0">
+      Enter your current Checking &amp; Savings balances—or drop/select a bank CSV with a <code>Balance</code> column to auto-fill. Since imported statement purchases have <strong>already cleared</strong> your bank, your Projected End-of-Month Cash only subtracts <strong>unpaid bills remaining</strong> this month!
+    </p>
+
+    <div style="background:var(--bg-elevated);padding:12px;border-radius:12px;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong>Primary Household Checking</strong>
+        <label class="pill pill-ok pill-interactive" style="cursor:pointer">
+          <input type="file" accept=".csv,text/csv" id="bank-bal-csv-file" style="display:none" />
+          <span>📄 Auto-Read from Bank CSV</span>
+        </label>
+      </div>
+      <div style="display:grid;grid-template-columns:1.2fr 0.8fr;gap:8px">
+        <div>
+          <label style="font-size:0.74rem;color:var(--text-secondary)">Current Available Balance (USD)</label>
+          <input type="number" step="0.01" id="bank-checking-amt" class="form-input mono-num" value="${checking.balance}" style="font-weight:700;font-size:1.08rem" />
+        </div>
+        <div>
+          <label style="font-size:0.74rem;color:var(--text-secondary)">As of Date</label>
+          <input type="date" id="bank-checking-date" class="form-input mono-num" value="${checking.updatedDate || snap.todayIso}" />
+        </div>
+      </div>
+    </div>
+
+    <div style="background:var(--bg-elevated);padding:12px;border-radius:12px;margin-bottom:14px">
+      <strong>Household Savings / Buffer Reserve (Optional)</strong>
+      <div style="margin-top:8px">
+        <label style="font-size:0.74rem;color:var(--text-secondary)">Current Savings Balance (USD)</label>
+        <input type="number" step="0.01" id="bank-savings-amt" class="form-input mono-num" value="${savings.balance}" />
+      </div>
+    </div>
+
+    <div id="bank-eom-preview" style="background:var(--bg-input);border:1px solid var(--border-strong);padding:12px;border-radius:12px;margin-bottom:16px;font-size:0.83rem"></div>
+
+    <button type="button" class="btn btn-primary tap-target" id="bank-save-btn" style="width:100%">
+      ${icon("check", 18)} <span>Save Household Bank Balances</span>
+    </button>
+  `);
+
+  const root = document.getElementById("modal-root");
+  const chkInput = root.querySelector("#bank-checking-amt");
+  const savInput = root.querySelector("#bank-savings-amt");
+  const dateInput = root.querySelector("#bank-checking-date");
+  const previewBox = root.querySelector("#bank-eom-preview");
+
+  const updatePreview = () => {
+    const chk = parseFloat(chkInput.value) || 0;
+    const sav = parseFloat(savInput.value) || 0;
+    const total = chk + sav;
+    const unpaid = snap.summary.unpaidFixedBillsRemaining;
+    const eom = total - unpaid;
+    previewBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+        <span>Total Cash on Hand:</span>
+        <strong class="mono-num">${usd(total)}</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-bottom:4px;color:var(--text-secondary)">
+        <span>− Unpaid Fixed Bills Left (${snap.summary.monthLabel}):</span>
+        <span class="mono-num">-${usd(unpaid)}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid var(--border-subtle)">
+        <strong>Projected End-of-Month Bank Balance:</strong>
+        <strong class="mono-num" style="color:${eom >= 0 ? "var(--accent-ok)" : "var(--accent-alert)"}">${usd(eom)}</strong>
+      </div>
+    `;
+  };
+
+  chkInput.addEventListener("input", updatePreview);
+  savInput.addEventListener("input", updatePreview);
+  updatePreview();
+
+  root.querySelector("#bank-bal-csv-file")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const parsed = analyzeCsvStatement(text, snap.data.transactions);
+    if (parsed.detectedBalance) {
+      chkInput.value = parsed.detectedBalance.amount.toFixed(2);
+      dateInput.value = parsed.detectedBalance.isoDate;
+      updatePreview();
+      showToast(`Auto-filled ${usd(parsed.detectedBalance.amount)} from CSV Balance column!`);
+    } else {
+      showToast("No 'Balance' column found in that CSV — please type your current balance directly.");
+    }
+  });
+
+  root.querySelector("#bank-save-btn").addEventListener("click", async () => {
+    await store.updateBankAccounts([
+      {
+        id: "acct-checking",
+        name: "Primary Household Checking",
+        type: "checking",
+        balance: parseFloat(chkInput.value) || 0,
+        updatedDate: dateInput.value || snap.todayIso
+      },
+      {
+        id: "acct-savings",
+        name: "Household Savings / Reserve",
+        type: "savings",
+        balance: parseFloat(savInput.value) || 0,
+        updatedDate: dateInput.value || snap.todayIso
+      }
+    ]);
+    closeModal();
+    showToast("Household bank balances updated!");
+  });
+}
+
 function openIncomeModal() {
   const streams = store.data.profile.incomeStreams || [];
   const jesse = streams.find((s) => s.member === "Jesse") || { id: "inc-jesse", member: "Jesse", label: "Jesse Net Pay", amount: 4100, cadence: "monthly" };

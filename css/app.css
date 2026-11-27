@@ -333,9 +333,15 @@ button {
   }
 }
 
-@media (min-width: 1120px) {
+@media (min-width: 960px) {
   .kpi-grid {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (min-width: 1320px) {
+  .kpi-grid {
+    grid-template-columns: repeat(6, 1fr);
   }
 }
 

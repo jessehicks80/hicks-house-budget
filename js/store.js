@@ -4,7 +4,7 @@
  * mortgage balance updates, CenterPoint email bill updates, and Firestore/Local persistence.
  */
 
-import { createInitialHouseholdSeed } from "./seed-data.js";
+import { createInitialHouseholdSeed, createDefaultBankAccounts } from "./seed-data.js";
 import { computeMonthlySummary, roundCents } from "./scheduler.js";
 import { buildTransactionFingerprint } from "./csv-importer.js";
 import { HouseholdSyncAdapter } from "./sync-adapter.js";
@@ -25,6 +25,9 @@ export class HouseholdStore {
 
     this.adapter = new HouseholdSyncAdapter(
       (incomingData) => {
+        if (incomingData?.profile && !Array.isArray(incomingData.profile.bankAccounts)) {
+          incomingData.profile.bankAccounts = createDefaultBankAccounts();
+        }
         this.data = incomingData;
         this._notify();
       },
@@ -94,6 +97,30 @@ export class HouseholdStore {
     this.data.profile.updatedAt = new Date().toISOString();
     await this.adapter.persistStateChange(this.data, { type: "profile" });
     this._notify();
+  }
+
+  async updateBankAccounts(accounts) {
+    this.data.profile.bankAccounts = accounts.map((a) => ({
+      ...a,
+      balance: roundCents(a.balance || 0),
+      updatedDate: a.updatedDate || this.todayIso,
+      needsVerify: false
+    }));
+    this.data.profile.updatedAt = new Date().toISOString();
+    await this.adapter.persistStateChange(this.data, { type: "profile" });
+    this._notify();
+  }
+
+  async setCheckingBalance(newBalance, asOfDate = null) {
+    const existing = Array.isArray(this.data.profile.bankAccounts)
+      ? this.data.profile.bankAccounts
+      : createDefaultBankAccounts();
+    const updated = existing.map((a) =>
+      a.type === "checking"
+        ? { ...a, balance: roundCents(newBalance), updatedDate: asOfDate || this.todayIso, needsVerify: false }
+        : a
+    );
+    await this.updateBankAccounts(updated);
   }
 
   async updateMortgage(partialMortgage) {
