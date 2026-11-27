@@ -1,0 +1,42 @@
+{
+  "name": "Hicks Household Financial Command Center",
+  "short_name": "Hicks Budget",
+  "description": "Real-time unified household budget, recurring bill calendar, mortgage & sinking fund tracker for Jesse & Laurie Hicks.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1C1714",
+  "theme_color": "#1C1714",
+  "categories": ["finance", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "./assets/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Quick-Add Receipt",
+      "short_name": "Quick-Add",
+      "description": "Log a new household expense in seconds",
+      "url": "./index.html?action=quick-add",
+      "icons": [{ "src": "./assets/icon-192.svg", "sizes": "192x192", "type": "image/svg+xml" }]
+    },
+    {
+      "name": "Recurring Bills Calendar",
+      "short_name": "Bills",
+      "description": "View monthly due dates and mark bills paid",
+      "url": "./index.html?tab=bills",
+      "icons": [{ "src": "./assets/icon-192.svg", "sizes": "192x192", "type": "image/svg+xml" }]
+    }
+  ]
+}

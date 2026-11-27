@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="lofi-cozy">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1C1714" id="meta-theme-color" />
+  <meta name="description" content="Hicks Household Financial Command Center — Real-time unified budget, recurring bill calendar, mortgage & sinking fund tracker for Jesse & Laurie Hicks." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Hicks Budget" />
+  <title>Hicks Household Financial Command Center</title>
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon-192.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.svg" />
+
+  <link rel="stylesheet" href="./css/themes.css" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <!-- Sticky Top Navigation & Controls -->
+  <header class="top-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <div class="brand-crest" id="brand-crest-icon" aria-hidden="true"></div>
+        <div>
+          <h1 class="brand-title">Hicks Financial Command Center</h1>
+          <p class="brand-subtitle">Jesse, Laurie, Annabelle &amp; Natalya • Greenfield, IN • 2019 Nissan Rogue</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <!-- Month Selector -->
+        <div class="month-switcher" role="group" aria-label="Select Budget Month">
+          <button type="button" id="btn-prev-month" title="Previous Month" aria-label="Previous Month">◀</button>
+          <span class="month-current mono-num" id="header-month-label">November 2026</span>
+          <button type="button" id="btn-next-month" title="Next Month" aria-label="Next Month">▶</button>
+        </div>
+
+        <!-- 1-Click Theme Cycler (GEMINI.md Section 3) -->
+        <button type="button" class="btn tap-target" id="btn-theme-cycler" title="1-Click Cycle Theme Palette">
+          <span id="theme-cycler-icon"></span>
+          <span id="theme-cycler-label">Lo-Fi Cozy</span>
+        </button>
+
+        <!-- Sync Mode & Migration Status -->
+        <button type="button" class="btn tap-target" id="btn-sync-status" title="Firebase Real-Time Sync & Local Fallback">
+          <span id="sync-status-icon"></span>
+          <span id="sync-status-label">Local Mode</span>
+        </button>
+
+        <!-- Primary Quick-Add Receipt Button -->
+        <button type="button" class="btn btn-primary tap-target" id="btn-open-quick-add">
+          <span id="quick-add-btn-icon"></span>
+          <span>Quick-Add</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="app-container">
+    <!-- Top 5 Summary KPI Cards -->
+    <section class="kpi-grid" id="kpi-summary-grid" aria-label="Monthly Financial Summary"></section>
+
+    <!-- Desktop Section Switcher -->
+    <nav class="desktop-tabs" aria-label="Primary Views">
+      <button type="button" class="tab-btn active" data-tab="dashboard" id="tab-btn-dashboard"></button>
+      <button type="button" class="tab-btn" data-tab="bills" id="tab-btn-bills"></button>
+      <button type="button" class="tab-btn" data-tab="transactions" id="tab-btn-transactions"></button>
+      <button type="button" class="tab-btn" data-tab="importer" id="tab-btn-importer"></button>
+    </nav>
+
+    <!-- Dynamic View Panels -->
+    <section id="view-dashboard"></section>
+    <section id="view-bills" class="hidden"></section>
+    <section id="view-transactions" class="hidden"></section>
+    <section id="view-importer" class="hidden"></section>
+  </main>
+
+  <!-- Mobile-First Bottom Bar (Galaxy S25 Ultra & Laurie's Phone) -->
+  <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+    <button type="button" class="mobile-nav-item active" data-tab="dashboard" id="mnav-dashboard"></button>
+    <button type="button" class="mobile-nav-item" data-tab="bills" id="mnav-bills"></button>
+    <button type="button" class="mobile-nav-item mobile-nav-fab" id="mnav-quick-add"></button>
+    <button type="button" class="mobile-nav-item" data-tab="transactions" id="mnav-transactions"></button>
+    <button type="button" class="mobile-nav-item" data-tab="importer" id="mnav-importer"></button>
+  </nav>
+
+  <!-- Modal / Drawer Root -->
+  <div id="modal-root" class="hidden" role="dialog" aria-modal="true"></div>
+
+  <!-- Toast Feedback -->
+  <div id="toast-root" class="toast-banner hidden" role="status" aria-live="polite"></div>
+
+  <!-- Vendored Offline-Ready Chart.js Engine + Modular ES6 App -->
+  <script src="./vendor/chart.umd.min.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

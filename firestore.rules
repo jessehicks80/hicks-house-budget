@@ -1,0 +1,29 @@
+rules_version = '2';
+
+// Hicks Household Financial Command Center — Firestore Security Rules (Google Sign-In Allowlist)
+// Restricts all reads and writes strictly to Jesse & Laurie's verified Google accounts.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthorizedHicksMember() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'jessehicks80@gmail.com',
+          'lauriejennifer2@gmail.com'
+        ];
+    }
+
+    match /households/{householdId} {
+      allow read, write: if isAuthorizedHicksMember();
+
+      match /{subcollection}/{docId} {
+        allow read, write: if isAuthorizedHicksMember();
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
