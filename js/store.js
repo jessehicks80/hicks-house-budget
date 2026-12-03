@@ -300,6 +300,67 @@ export class HouseholdStore {
     this._notify();
   }
 
+  async addObligation(input = {}) {
+    const cleanName = String(input.name || "").trim();
+    if (!cleanName) return { error: "Please enter a bill or obligation name." };
+    const bizMatch = containsExcludedBusinessKeyword(`${cleanName} ${input.notes || ""}`);
+    if (bizMatch) {
+      return {
+        error: `Blocked Business Scope ("${bizMatch}") — GEMINI.md restricts this app strictly to unified household finances.`
+      };
+    }
+    const cleanAmt = roundCents(input.amount || 0);
+    if (!Number.isFinite(cleanAmt) || cleanAmt < 0) {
+      return { error: "Please enter a valid non-negative amount." };
+    }
+    const kind = input.kind === "sinking_fund" || input.kind === "budget_cap" ? input.kind : "fixed_bill";
+    const group =
+      input.group ||
+      (kind === "sinking_fund" ? "sinking" : kind === "budget_cap" ? "caps" : "housing");
+    const dueNum = parseInt(input.dueDay, 10);
+    const dueDay = Number.isNaN(dueNum) ? null : Math.min(31, Math.max(1, dueNum));
+
+    const newOb = {
+      id: `bill-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      category: input.category || "Housing & Utilities",
+      kind,
+      group,
+      amount: cleanAmt,
+      ...(kind === "sinking_fund" ? { sinkingMonthly: cleanAmt, reserveBalance: 0 } : {}),
+      dueDay,
+      autoPay: Boolean(input.autoPay),
+      needsVerify: false,
+      notes: String(input.notes || "").trim(),
+      matchKeywords: [cleanName.toLowerCase()]
+    };
+
+    this.data.obligations = [...this.data.obligations, newOb];
+    await this.adapter.persistStateChange(this.data, { type: "obligation", item: newOb });
+    this._notify();
+    return { obligation: newOb };
+  }
+
+  async deleteObligation(billId) {
+    const target = this.data.obligations.find((o) => o.id === billId);
+    if (!target) return null;
+    this.lastDeletedObligation = target;
+    this.data.obligations = this.data.obligations.filter((o) => o.id !== billId);
+    await this.adapter.persistStateChange(this.data, { type: "deleteObligation", id: billId });
+    this._notify();
+    return target;
+  }
+
+  async undoLastObligationDelete() {
+    if (!this.lastDeletedObligation) return null;
+    const restored = this.lastDeletedObligation;
+    this.lastDeletedObligation = null;
+    this.data.obligations = [...this.data.obligations, restored];
+    await this.adapter.persistStateChange(this.data, { type: "obligation", item: restored });
+    this._notify();
+    return restored;
+  }
+
   async updateCenterPointBill(monthKey, newAmount, updateSeasonalDefault = false, notes = "") {
     const cleanAmt = roundCents(newAmount);
     const statusKey = `${monthKey}_bill-centerpoint-gas`;

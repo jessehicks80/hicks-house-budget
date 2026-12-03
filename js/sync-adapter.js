@@ -440,6 +440,8 @@ export class HouseholdSyncAdapter {
         );
       } else if (patch.type === "obligation" && patch.item) {
         await fsMod.setDoc(fsMod.doc(db, "households", hId, "obligations", patch.item.id), patch.item);
+      } else if (patch.type === "deleteObligation" && patch.id) {
+        await fsMod.deleteDoc(fsMod.doc(db, "households", hId, "obligations", patch.id));
       } else if (patch.type === "billStatus" && patch.key) {
         const ref = fsMod.doc(db, "households", hId, "billStatuses", patch.key);
         if (patch.item) await fsMod.setDoc(ref, patch.item);
@@ -463,6 +465,8 @@ export class HouseholdSyncAdapter {
             );
           } else if (op.kind === "setObligation") {
             batch.set(fsMod.doc(db, "households", hId, "obligations", op.item.id), op.item);
+          } else if (op.kind === "deleteObligation") {
+            batch.delete(fsMod.doc(db, "households", hId, "obligations", op.id));
           } else if (op.kind === "setBillStatus") {
             batch.set(fsMod.doc(db, "households", hId, "billStatuses", op.key), op.item);
           } else if (op.kind === "deleteBillStatus") {

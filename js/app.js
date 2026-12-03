@@ -952,6 +952,9 @@ function renderBillsAndCalendarView(snapshot) {
           <p class="card-subtitle">Shows exact bi-weekly paydays (+$758 Laurie, +$2,250 Jesse) &amp; due dates • Preview Jan/Feb/Mar 2027 below</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-sm tap-target" id="btn-add-bill">
+            ${icon("plus", 15)} <span>Add Bill</span>
+          </button>
           <button type="button" class="btn btn-sm tap-target" data-jump-month="2026-11">Nov 2026</button>
           <button type="button" class="btn btn-sm tap-target" data-jump-month="2027-01">Jan 2027 (Laurie Ins.)</button>
           <button type="button" class="btn btn-sm tap-target" data-jump-month="2027-02">Feb 2027 (Rogue $596)</button>
@@ -984,6 +987,10 @@ function renderBillsAndCalendarView(snapshot) {
       .join("")}
   `;
 
+  container.querySelector("#btn-add-bill")?.addEventListener("click", (e) => {
+    openAddObligationModal(e.currentTarget);
+  });
+
   container.querySelectorAll("[data-jump-month]").forEach((btn) => {
     btn.addEventListener("click", () => store.setSelectedMonth(btn.getAttribute("data-jump-month")));
   });
@@ -1006,6 +1013,22 @@ function renderBillsAndCalendarView(snapshot) {
       const bId = btn.getAttribute("data-edit-obligation");
       if (bId === "bill-mortgage") openMortgageModal(e.currentTarget);
       else openEditObligationModal(bId, e.currentTarget);
+    });
+  });
+
+  container.querySelectorAll("[data-delete-obligation]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const bId = btn.getAttribute("data-delete-obligation");
+      const target = (data.obligations || []).find((o) => o.id === bId);
+      if (!target) return;
+      if (!window.confirm(`Delete "${target.name}" from household bills?`)) return;
+      const deleted = await store.deleteObligation(bId);
+      if (deleted) {
+        showToast(`Deleted ${deleted.name}`, "Undo", async () => {
+          await store.undoLastObligationDelete();
+          showToast(`Restored ${deleted.name}!`);
+        });
+      }
     });
   });
 
@@ -1114,6 +1137,9 @@ function renderBillCardHtml(item, settings) {
       <div class="bill-actions">
         <button type="button" class="btn btn-sm tap-target" data-edit-obligation="${item.id}">
           ${icon("edit", 14)} <span>Edit</span>
+        </button>
+        <button type="button" class="btn btn-sm tap-target" data-delete-obligation="${item.id}" title="Delete Bill" aria-label="Delete ${escapeHtml(item.name)}">
+          ${icon("trash", 14)}
         </button>
         ${
           item.kind === "budget_cap"
@@ -2451,9 +2477,14 @@ function openEditObligationModal(billId, triggerEl = null) {
       <span>Auto-Pay / Auto-Draft Enabled</span>
     </label>
 
-    <button type="button" class="btn btn-primary tap-target" id="ed-ob-save" style="width:100%">
-      ${icon("check", 18)} <span>Save &amp; Mark Amount Verified</span>
-    </button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn btn-primary tap-target" id="ed-ob-save" style="flex:1;min-width:180px">
+        ${icon("check", 18)} <span>Save &amp; Mark Amount Verified</span>
+      </button>
+      <button type="button" class="btn tap-target" id="ed-ob-delete" style="color:var(--accent-alert);border-color:var(--accent-alert)">
+        ${icon("trash", 16)} <span>Delete</span>
+      </button>
+    </div>
   `,
     triggerEl
   );
@@ -2482,6 +2513,125 @@ function openEditObligationModal(billId, triggerEl = null) {
     });
     closeModal();
     showToast(`Verified ${ob.name} (${usd(parsedAmt)})`);
+  });
+
+  root.querySelector("#ed-ob-delete").addEventListener("click", async () => {
+    const ok = window.confirm(`Delete "${ob.name}" from household bills?`);
+    if (!ok) return;
+    const deleted = await store.deleteObligation(billId);
+    closeModal();
+    if (deleted) {
+      showToast(`Deleted ${deleted.name}`, "Undo", async () => {
+        await store.undoLastObligationDelete();
+        showToast(`Restored ${deleted.name}!`);
+      });
+    }
+  });
+}
+
+/* 3b. Add New Recurring Bill / Sinking Fund / Spending Cap Modal */
+function openAddObligationModal(triggerEl = null) {
+  showModalHtml(
+    `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3 style="margin:0;font-size:1.06rem">${icon("plus", 18)} Add Household Bill / Obligation</h3>
+      <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
+    </div>
+
+    <div class="form-field">
+      <label for="add-ob-name">Bill / Obligation Name</label>
+      <input type="text" id="add-ob-name" class="form-input" placeholder="e.g. Trash Pickup, Netflix, Orthodontist" />
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label for="add-ob-amount">Monthly Amount (USD)</label>
+        <input type="number" step="0.01" id="add-ob-amount" class="form-input mono-num" placeholder="0.00" />
+      </div>
+      <div class="form-field">
+        <label for="add-ob-due">Due Day of Month (1–31)</label>
+        <input type="number" min="1" max="31" id="add-ob-due" class="form-input mono-num" placeholder="Optional" />
+      </div>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label for="add-ob-kind">Type</label>
+        <select id="add-ob-kind" class="form-select">
+          <option value="fixed_bill">Fixed Monthly Bill</option>
+          <option value="sinking_fund">Sinking Fund / Reserve</option>
+          <option value="budget_cap">Monthly Spending Cap</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="add-ob-group">Section Group</label>
+        <select id="add-ob-group" class="form-select">
+          <option value="housing">Housing &amp; Utilities</option>
+          <option value="insurance">Insurance &amp; Health</option>
+          <option value="pets">Pets</option>
+          <option value="subscriptions">Subscriptions</option>
+          <option value="sinking">Sinking Funds &amp; Debt</option>
+          <option value="caps">Monthly Spending Caps</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-field">
+      <label for="add-ob-category">Budget Category</label>
+      <select id="add-ob-category" class="form-select">
+        ${BUDGET_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}
+      </select>
+    </div>
+
+    <div class="form-field">
+      <label for="add-ob-notes">Notes (Optional)</label>
+      <input type="text" id="add-ob-notes" class="form-input" placeholder="e.g. Auto-draft from Checking (Main)" />
+    </div>
+
+    <label style="display:flex;align-items:center;gap:10px;font-size:0.85rem;margin-bottom:16px;cursor:pointer">
+      <input type="checkbox" id="add-ob-autopay" style="width:18px;height:18px" />
+      <span>Auto-Pay / Auto-Draft Enabled</span>
+    </label>
+
+    <button type="button" class="btn btn-primary tap-target" id="add-ob-save" style="width:100%">
+      ${icon("check", 18)} <span>Add Household Bill</span>
+    </button>
+  `,
+    triggerEl
+  );
+
+  const root = document.getElementById("modal-root");
+  const kindSel = root.querySelector("#add-ob-kind");
+  const groupSel = root.querySelector("#add-ob-group");
+
+  kindSel.addEventListener("change", () => {
+    if (kindSel.value === "sinking_fund") groupSel.value = "sinking";
+    else if (kindSel.value === "budget_cap") groupSel.value = "caps";
+    else if (groupSel.value === "sinking" || groupSel.value === "caps") groupSel.value = "housing";
+  });
+
+  root.querySelector("#add-ob-save").addEventListener("click", async () => {
+    const parsedAmt = parseFloat(root.querySelector("#add-ob-amount").value);
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+      showToast("Please enter a valid non-negative amount");
+      return;
+    }
+    const res = await store.addObligation({
+      name: root.querySelector("#add-ob-name").value,
+      amount: parsedAmt,
+      dueDay: root.querySelector("#add-ob-due").value,
+      kind: kindSel.value,
+      group: groupSel.value,
+      category: root.querySelector("#add-ob-category").value,
+      notes: root.querySelector("#add-ob-notes").value,
+      autoPay: root.querySelector("#add-ob-autopay").checked
+    });
+    if (res?.error) {
+      showToast(res.error);
+      return;
+    }
+    closeModal();
+    showToast(`Added ${res.obligation.name} (${usd(res.obligation.amount)})`);
   });
 }
 
