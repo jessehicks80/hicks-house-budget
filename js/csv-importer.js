@@ -162,6 +162,38 @@ export function extractCardLast4(rawCardCell = "", rawDescription = "", rawMemo 
   return null;
 }
 
+/**
+ * Deciphers whether an uploaded CSV belongs to Checking (Main), Savings, or Growth
+ * using both the filename and CSV header/metadata cues.
+ */
+export function decipherCsvAccount(fileName = "", csvText = "") {
+  const nameLower = String(fileName || "").toLowerCase();
+  if (nameLower.includes("growth")) return "acct-growth";
+  if (nameLower.includes("sav") || nameLower.includes("reserve")) return "acct-savings";
+  if (nameLower.includes("check") || nameLower.includes("spend") || nameLower.includes("main")) return "acct-checking";
+
+  const lines = String(csvText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 25);
+
+  // Check metadata/header lines before or at the column header
+  const metaSample = lines.slice(0, 4).join(" ").toLowerCase();
+  if (/\bgrowth\b/.test(metaSample)) return "acct-growth";
+  if (/\b(savings|reserve)\b/.test(metaSample)) return "acct-savings";
+  if (/\b(checking|spend)\b/.test(metaSample)) return "acct-checking";
+
+  const bodySample = lines.join("\n");
+  if (/\b(DEBIT\s*CARD|POS\s*PURCHASE|CHECKCARD|RECURRING\s*DEBIT|VISA\s*DDA)\b/i.test(bodySample)) {
+    return "acct-checking";
+  }
+  if (/\bgrowth\b/i.test(bodySample) && !/\b(checking|spend)\b/i.test(bodySample)) return "acct-growth";
+  if (/\b(savings|reserve)\b/i.test(bodySample) && !/\b(checking|spend)\b/i.test(bodySample)) return "acct-savings";
+
+  return "acct-checking";
+}
+
 export function normalizeDateToIso(rawDate) {
   const str = String(rawDate || "").trim();
   if (!str) return null;

@@ -20,7 +20,7 @@ import {
   parseCenterPointEmailStatement,
   formatUsDate
 } from "./scheduler.js";
-import { analyzeCsvStatement } from "./csv-importer.js";
+import { analyzeCsvStatement, decipherCsvAccount } from "./csv-importer.js";
 import { HouseholdStore } from "./store.js";
 import { renderDashboardCharts } from "./charts.js";
 
@@ -33,6 +33,8 @@ const THEMES = [
 
 const store = new HouseholdStore();
 
+let csvBatchQueue = [];
+let csvBatchActiveIdx = 0;
 let csvPreviewState = null;
 let toastTimer = null;
 let chartRafId = null;
@@ -240,6 +242,7 @@ function renderApp(snapshot) {
   if (kpiGrid) {
     kpiGrid.classList.toggle("compact-mobile-kpis", activeTab !== "dashboard");
   }
+  renderAccountBalancesStrip(summary, data);
   renderKpiCards(summary, data);
 
   if (activeTab === "dashboard") {
@@ -257,6 +260,103 @@ function renderApp(snapshot) {
   } else if (activeTab === "importer") {
     renderCsvImporterView(snapshot);
   }
+}
+
+/* ========================= TOP 3 SEPARATE ACCOUNT BALANCES ========================= */
+
+function renderAccountBalancesStrip(summary, data) {
+  const strip = document.getElementById("account-balances-strip");
+  if (!strip) return;
+
+  const accounts = Array.isArray(data.profile?.bankAccounts) ? data.profile.bankAccounts : [];
+  const checkingAcct = accounts.find((a) => a.id === "acct-checking" || a.type === "checking") || {};
+  const savingsAcct = accounts.find((a) => a.id === "acct-savings" || a.type === "savings") || {};
+  const growthAcct = accounts.find((a) => a.id === "acct-growth" || a.type === "growth") || {};
+
+  const chkBarVar = !summary.hasBankBalanceConfigured
+    ? "var(--accent-warn)"
+    : summary.projectedCheckingEom >= 0
+    ? "var(--accent-ok)"
+    : "var(--accent-alert)";
+
+  const cards = [
+    {
+      id: "acct-checking",
+      title: "Checking (Main)",
+      balance: summary.checkingBalance,
+      updatedDate: checkingAcct.updatedDate || summary.checkingUpdatedDate,
+      barVar: chkBarVar,
+      rightNote: `<span class="mono-num" style="color:${summary.projectedCheckingEom >= 0 ? "var(--accent-ok)" : "var(--accent-alert)"}">Chk EOM: ${usd(summary.projectedCheckingEom)}</span>`
+    },
+    {
+      id: "acct-savings",
+      title: "Savings",
+      balance: summary.savingsOnlyBalance,
+      updatedDate: savingsAcct.updatedDate || summary.checkingUpdatedDate,
+      barVar: "var(--chart-3, var(--accent-primary))",
+      rightNote: `<span>Separate Reserve</span>`
+    },
+    {
+      id: "acct-growth",
+      title: "Growth",
+      balance: summary.growthBalance,
+      updatedDate: growthAcct.updatedDate || summary.checkingUpdatedDate,
+      barVar: "var(--chart-5, var(--accent-sage))",
+      rightNote: `<span>Separate Growth</span>`
+    }
+  ];
+
+  strip.innerHTML = cards
+    .map(
+      (c) => `
+      <article class="kpi-card" style="--kpi-bar: ${c.barVar}">
+        <div class="kpi-label">
+          <span>${escapeHtml(c.title)}</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <label class="pill pill-ok pill-interactive file-upload-label" style="cursor:pointer" title="Upload ${escapeHtml(c.title)} CSV">
+              <input type="file" accept=".csv,text/csv" data-strip-csv="${c.id}" class="sr-only" />
+              <span>Upload CSV</span>
+            </label>
+            <button type="button" class="pill pill-neutral pill-interactive" data-action="edit-bank-balance" title="Edit Account Balances">
+              Edit
+            </button>
+          </div>
+        </div>
+        <div class="kpi-value mono-num">${usd(c.balance)}</div>
+        <div class="kpi-foot">
+          <span>As of ${escapeHtml(c.updatedDate || "—")}</span>
+          ${c.rightNote}
+        </div>
+      </article>
+    `
+    )
+    .join("");
+
+  strip.querySelectorAll('[data-action="edit-bank-balance"]').forEach((btn) => {
+    btn.addEventListener("click", (e) => openBankBalanceModal(e.currentTarget));
+  });
+
+  strip.querySelectorAll("[data-strip-csv]").forEach((inp) => {
+    inp.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const acctId = inp.getAttribute("data-strip-csv") || "acct-checking";
+      const csvText = await file.text();
+      const snap = store.getSnapshot();
+      const parsed = analyzeCsvStatement(csvText, snap.data.transactions, null, snap.data.obligations);
+      parsed.rawText = csvText;
+      parsed.fileName = file.name;
+      parsed.targetAccountId = acctId;
+      parsed.loggedBy = store.getDefaultMember();
+      parsed.defaultCardLast4 = "";
+      parsed.applyDetectedBalance = Boolean(parsed.detectedBalance);
+      csvBatchQueue = [parsed];
+      csvBatchActiveIdx = 0;
+      csvPreviewState = parsed;
+      store.setActiveTab("importer");
+      showToast(`Loaded ${file.name} for ${getBankAccountLabel(acctId, snap.data.profile?.bankAccounts || [])}`);
+    });
+  });
 }
 
 /* ========================= TOP 6 KPI CARDS ========================= */
@@ -1254,16 +1354,17 @@ function renderCsvImporterView(snapshot) {
 
       <div class="csv-dropzone" id="csv-dropzone">
         <div style="margin-bottom:8px;color:var(--accent-primary)">${icon("upload", 32)}</div>
-        <div style="font-weight:700;font-size:1rem;margin-bottom:4px">Drag &amp; drop any Bank or Credit Card CSV file here</div>
+        <div style="font-weight:700;font-size:1rem;margin-bottom:4px">Drag &amp; drop one or more Bank / Credit Card CSV files here</div>
         <div style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:14px">
-          Supports Checking &amp; Credit Card exports (Single-Amount or Split Debit/Credit columns + Running Balance)
+          Upload Checking (Main), Savings, and Growth CSVs together — accounts &amp; closing balances are deciphered automatically
         </div>
         <label class="btn btn-primary tap-target file-upload-label" style="cursor:pointer">
-          <input type="file" accept=".csv,text/csv" id="csv-file-input" class="sr-only" />
-          <span>Choose CSV Statement File</span>
+          <input type="file" accept=".csv,text/csv" id="csv-file-input" multiple class="sr-only" />
+          <span>Choose CSV Statement File(s)</span>
         </label>
       </div>
 
+      ${csvBatchQueue.length > 1 ? renderCsvBatchQueueHtml(csvBatchQueue, csvBatchActiveIdx, snapshot.data.profile?.bankAccounts || []) : ""}
       ${csvPreviewState ? renderCsvPreviewTableHtml(csvPreviewState, snapshot.data.profile?.pncCards || [], snapshot.data.profile?.bankAccounts || []) : ""}
     </div>
   `;
@@ -1271,24 +1372,36 @@ function renderCsvImporterView(snapshot) {
   const dropzone = container.querySelector("#csv-dropzone");
   const fileInput = container.querySelector("#csv-file-input");
 
-  const guessAccountFromFilename = (fileName = "") => {
-    const lower = String(fileName || "").toLowerCase();
-    if (lower.includes("growth")) return "acct-growth";
-    if (lower.includes("sav") || lower.includes("reserve")) return "acct-savings";
-    return "acct-checking";
-  };
-
-  const handleRawCsv = (csvText, fileName = "") => {
+  const parseCsvFileEntry = (csvText, fileName = "") => {
     const parsed = analyzeCsvStatement(csvText, snapshot.data.transactions, null, snapshot.data.obligations);
     parsed.rawText = csvText;
     parsed.fileName = fileName;
-    parsed.targetAccountId = guessAccountFromFilename(fileName);
+    parsed.targetAccountId = decipherCsvAccount(fileName, csvText);
     parsed.loggedBy = store.getDefaultMember();
     parsed.defaultCardLast4 = "";
     parsed.applyDetectedBalance = Boolean(parsed.detectedBalance);
-    csvPreviewState = parsed;
+    return parsed;
+  };
+
+  const handleBatchCsvFiles = async (fileList) => {
+    const files = Array.from(fileList || []).filter((f) => f && (f.name.toLowerCase().endsWith(".csv") || f.type.includes("csv") || f.type === "text/plain" || !f.type));
+    if (!files.length) return;
+
+    const texts = await Promise.all(files.map((f) => f.text()));
+    const parsedBatch = files.map((f, i) => parseCsvFileEntry(texts[i], f.name));
+    csvBatchQueue = parsedBatch;
+    csvBatchActiveIdx = 0;
+    csvPreviewState = csvBatchQueue[0] || null;
     renderCsvImporterView(store.getSnapshot());
-    showToast(`Parsed ${parsed.stats.total} rows (${parsed.stats.ready} ready to import)`);
+
+    if (parsedBatch.length === 1) {
+      const p = parsedBatch[0];
+      const acctLabel = getBankAccountLabel(p.targetAccountId, snapshot.data.profile?.bankAccounts || []);
+      showToast(`Parsed ${p.stats.total} rows for ${acctLabel} (${p.stats.ready} ready)`);
+    } else {
+      const totalReady = parsedBatch.reduce((s, p) => s + p.stats.ready, 0);
+      showToast(`Loaded ${parsedBatch.length} CSV files (${totalReady} total transactions ready)`);
+    }
   };
 
   container.querySelector("#btn-importer-bank-balance")?.addEventListener("click", (e) => openBankBalanceModal(e.currentTarget));
@@ -1301,13 +1414,11 @@ function renderCsvImporterView(snapshot) {
   dropzone.addEventListener("drop", (e) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
-    const file = e.dataTransfer?.files?.[0];
-    if (file) file.text().then((txt) => handleRawCsv(txt, file.name));
+    if (e.dataTransfer?.files?.length) handleBatchCsvFiles(e.dataTransfer.files);
   });
 
   fileInput.addEventListener("change", (e) => {
-    const file = e.target.files?.[0];
-    if (file) file.text().then((txt) => handleRawCsv(txt, file.name));
+    if (e.target.files?.length) handleBatchCsvFiles(e.target.files);
   });
 
   container.querySelector("#btn-load-sample-csv")?.addEventListener("click", async () => {
@@ -1315,10 +1426,82 @@ function renderCsvImporterView(snapshot) {
       const res = await fetch("./sample-data/hicks-sample-statement.csv");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
-      handleRawCsv(text, "hicks-sample-statement.csv");
+      const parsed = parseCsvFileEntry(text, "hicks-sample-statement.csv");
+      csvBatchQueue = [parsed];
+      csvBatchActiveIdx = 0;
+      csvPreviewState = parsed;
+      renderCsvImporterView(store.getSnapshot());
+      showToast(`Parsed ${parsed.stats.total} rows (${parsed.stats.ready} ready to import)`);
     } catch (err) {
       showToast(`Could not load sample CSV: ${err.message}`);
     }
+  });
+
+  // Batch Queue Bar Listeners
+  container.querySelectorAll("[data-batch-select]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.getAttribute("data-batch-select"));
+      if (idx >= 0 && idx < csvBatchQueue.length) {
+        csvBatchActiveIdx = idx;
+        csvPreviewState = csvBatchQueue[idx];
+        renderCsvImporterView(store.getSnapshot());
+      }
+    });
+  });
+
+  container.querySelectorAll("[data-batch-acct]").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = Number(sel.getAttribute("data-batch-acct"));
+      if (csvBatchQueue[idx]) {
+        csvBatchQueue[idx].targetAccountId = normalizeAccountId(e.target.value);
+        if (idx === csvBatchActiveIdx) csvPreviewState = csvBatchQueue[idx];
+        renderCsvImporterView(store.getSnapshot());
+      }
+    });
+  });
+
+  container.querySelectorAll("[data-batch-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.getAttribute("data-batch-remove"));
+      csvBatchQueue.splice(idx, 1);
+      if (csvBatchActiveIdx >= csvBatchQueue.length) csvBatchActiveIdx = Math.max(0, csvBatchQueue.length - 1);
+      csvPreviewState = csvBatchQueue[csvBatchActiveIdx] || null;
+      renderCsvImporterView(store.getSnapshot());
+    });
+  });
+
+  container.querySelector("#btn-commit-csv-batch")?.addEventListener("click", async () => {
+    let totalTxImported = 0;
+    let balancesUpdated = 0;
+    for (const item of csvBatchQueue) {
+      const targetAcctId = normalizeAccountId(item.targetAccountId);
+      if (item.applyDetectedBalance && item.detectedBalance) {
+        await store.setBankAccountBalance(
+          targetAcctId,
+          item.detectedBalance.amount,
+          item.detectedBalance.isoDate
+        );
+        balancesUpdated++;
+      }
+      const selectedRows = item.rows.filter((r) => r.selected);
+      if (selectedRows.length > 0) {
+        const count = await store.batchImportTransactions(
+          selectedRows,
+          item.loggedBy || store.getDefaultMember(),
+          item.defaultCardLast4 || null,
+          targetAcctId
+        );
+        totalTxImported += count;
+      }
+    }
+    const fileCount = csvBatchQueue.length;
+    csvBatchQueue = [];
+    csvBatchActiveIdx = 0;
+    csvPreviewState = null;
+    showToast(
+      `Processed ${fileCount} CSVs: updated ${balancesUpdated} account balance${balancesUpdated === 1 ? "" : "s"} & imported ${totalTxImported} transaction${totalTxImported === 1 ? "" : "s"}!`
+    );
+    store.setActiveTab("dashboard");
   });
 
   if (csvPreviewState) {
@@ -1353,6 +1536,9 @@ function renderCsvImporterView(snapshot) {
       csvPreviewState.loggedBy = prevLoggedBy;
       csvPreviewState.defaultCardLast4 = prevDefaultCard;
       csvPreviewState.applyDetectedBalance = prevApplyBal && Boolean(csvPreviewState.detectedBalance);
+      if (csvBatchQueue[csvBatchActiveIdx]) {
+        csvBatchQueue[csvBatchActiveIdx] = csvPreviewState;
+      }
       renderCsvImporterView(store.getSnapshot());
     };
 
@@ -1470,6 +1656,18 @@ function renderCsvImporterView(snapshot) {
         csvPreviewState.defaultCardLast4 || null,
         targetAcctId
       );
+      if (csvBatchQueue.length > 1) {
+        csvBatchQueue.splice(csvBatchActiveIdx, 1);
+        csvBatchActiveIdx = Math.max(0, Math.min(csvBatchActiveIdx, csvBatchQueue.length - 1));
+        csvPreviewState = csvBatchQueue[csvBatchActiveIdx] || null;
+        renderCsvImporterView(store.getSnapshot());
+        showToast(
+          `Applied ${acctLabel}${count > 0 ? ` (${count} tx)` : ""}! ${csvBatchQueue.length} file(s) remaining in batch.`
+        );
+        return;
+      }
+      csvBatchQueue = [];
+      csvBatchActiveIdx = 0;
       csvPreviewState = null;
       if (count > 0) {
         showToast(
@@ -1481,6 +1679,49 @@ function renderCsvImporterView(snapshot) {
       store.setActiveTab("dashboard");
     });
   }
+}
+
+function renderCsvBatchQueueHtml(queue, activeIdx, bankAccounts = []) {
+  const totalTx = queue.reduce((s, item) => s + item.stats.ready, 0);
+  const totalBals = queue.filter((item) => item.applyDetectedBalance && item.detectedBalance).length;
+  return `
+    <div style="margin-top:16px;background:var(--bg-elevated);border:1px solid var(--border-strong);border-radius:14px;padding:12px 14px">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+        <div>
+          <strong style="font-size:0.94rem">${icon("layers", 16)} Batch CSV Queue (${queue.length} files deciphered)</strong>
+          <div style="font-size:0.76rem;color:var(--text-secondary)">
+            Review or adjust the matched account for each file, or apply all at once.
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary tap-target" id="btn-commit-csv-batch">
+          ${icon("check", 17)} <span>Apply All ${queue.length} Files (${totalBals} Balances, ${totalTx} Tx)</span>
+        </button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        ${queue
+          .map((item, idx) => {
+            const acctId = normalizeAccountId(item.targetAccountId);
+            const isAct = idx === activeIdx;
+            const balTxt = item.detectedBalance ? usd(item.detectedBalance.amount) : "No balance col";
+            return `
+              <div style="display:flex;align-items:center;gap:6px;background:var(--bg-surface);border:2px solid ${isAct ? "var(--accent-primary)" : "var(--border-subtle)"};border-radius:12px;padding:6px 10px">
+                <button type="button" class="btn btn-sm" data-batch-select="${idx}" style="border:none;background:transparent;padding:2px 4px;font-weight:700;text-align:left">
+                  <div>${escapeHtml(item.fileName || `CSV #${idx + 1}`)}</div>
+                  <div style="font-size:0.72rem;color:var(--text-secondary);font-weight:500">${balTxt} • ${item.stats.ready} tx</div>
+                </button>
+                <select class="form-select" data-batch-acct="${idx}" style="width:auto;padding:4px 8px;font-size:0.78rem" aria-label="Account for ${escapeHtml(item.fileName || `CSV ${idx + 1}`)}">
+                  <option value="acct-checking" ${acctId === "acct-checking" ? "selected" : ""}>Checking (Main)</option>
+                  <option value="acct-savings" ${acctId === "acct-savings" ? "selected" : ""}>Savings</option>
+                  <option value="acct-growth" ${acctId === "acct-growth" ? "selected" : ""}>Growth</option>
+                </select>
+                <button type="button" class="btn btn-sm" data-batch-remove="${idx}" title="Remove from batch" aria-label="Remove file">${icon("x", 13)}</button>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    </div>
+  `;
 }
 
 function renderCsvPreviewTableHtml(preview, pncCards = [], bankAccounts = []) {

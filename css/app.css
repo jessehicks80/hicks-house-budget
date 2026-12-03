@@ -359,6 +359,21 @@ button:disabled,
   color: var(--text-secondary);
 }
 
+/* Top 3 Separate Account Balance Strip */
+.account-balances-strip {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (min-width: 680px) {
+  .account-balances-strip {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+}
+
 /* Top 6 Summary KPI Grid */
 .kpi-grid {
   display: grid;

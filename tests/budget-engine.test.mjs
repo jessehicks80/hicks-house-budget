@@ -16,7 +16,7 @@ import {
   computeMonthlySummary,
   parseCenterPointEmailStatement
 } from "../js/scheduler.js";
-import { analyzeCsvStatement } from "../js/csv-importer.js";
+import { analyzeCsvStatement, decipherCsvAccount } from "../js/csv-importer.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -274,5 +274,24 @@ test("Checking (Main), Savings, and Growth 3-Account Tracking & EOM Isolation", 
   assert.equal(summary.projectedCheckingEom, 1400.00);
   assert.equal(summary.projectedEomBankBalance, 8900.00);
 });
+
+test("Batch CSV Account Deciphering (Filename & Content Cues for Checking, Savings, Growth)", () => {
+  assert.equal(decipherCsvAccount("PNC_Spend_Checking_Nov.csv", ""), "acct-checking");
+  assert.equal(decipherCsvAccount("VirtualWallet_Reserve_Savings.csv", ""), "acct-savings");
+  assert.equal(decipherCsvAccount("PNC_Growth_2026.csv", ""), "acct-growth");
+  assert.equal(
+    decipherCsvAccount("accountActivityExport.csv", "Account Name: Virtual Wallet Growth\nDate,Description,Amount,Balance\n11/28/2026,Interest,12.50,5012.50"),
+    "acct-growth"
+  );
+  assert.equal(
+    decipherCsvAccount("export(1).csv", "Account: Household Savings Reserve\nDate,Description,Amount,Balance\n11/28/2026,Transfer,100.00,2600.00"),
+    "acct-savings"
+  );
+  assert.equal(
+    decipherCsvAccount("export(2).csv", "Date,Description,Amount,Balance\n11/28/2026,DEBIT CARD PURCHASE KROGER,-45.20,1454.80"),
+    "acct-checking"
+  );
+});
+
 
 
