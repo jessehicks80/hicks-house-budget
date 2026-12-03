@@ -1,4 +1,4 @@
-const CACHE_NAME = "hicks-budget-pwa-v6";
+const CACHE_NAME = "hicks-budget-pwa-v7";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",

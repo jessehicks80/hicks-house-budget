@@ -10,7 +10,8 @@ import {
   createDefaultBankAccounts,
   createConfirmedIncomeStreams,
   containsExcludedBusinessKeyword,
-  normalizeCardLast4
+  normalizeCardLast4,
+  normalizeAccountId
 } from "./seed-data.js";
 import { computeMonthlySummary, roundCents, shiftMonthKey } from "./scheduler.js";
 import { buildTransactionFingerprint } from "./csv-importer.js";
@@ -20,8 +21,15 @@ function upgradeHouseholdDataSchema(incoming) {
   let didUpgradeIncome = false;
   if (!incoming || !incoming.profile) return { state: createInitialHouseholdSeed(), didUpgradeIncome: false };
 
-  if (!Array.isArray(incoming.profile.bankAccounts)) {
+  if (!Array.isArray(incoming.profile.bankAccounts) || incoming.profile.bankAccounts.length === 0) {
     incoming.profile.bankAccounts = createDefaultBankAccounts();
+  } else {
+    const existingIds = new Set(incoming.profile.bankAccounts.map((a) => a.id));
+    for (const def of createDefaultBankAccounts()) {
+      if (!existingIds.has(def.id)) {
+        incoming.profile.bankAccounts.push(def);
+      }
+    }
   }
   if (!Array.isArray(incoming.profile.pncCards)) {
     incoming.profile.pncCards = [];
@@ -208,16 +216,25 @@ export class HouseholdStore {
     this._notify();
   }
 
-  async setCheckingBalance(newBalance, asOfDate = null) {
+  async setBankAccountBalance(accountId, newBalance, asOfDate = null) {
+    const targetId = normalizeAccountId(accountId);
     const existing = Array.isArray(this.data.profile.bankAccounts)
-      ? this.data.profile.bankAccounts
+      ? [...this.data.profile.bankAccounts]
       : createDefaultBankAccounts();
+    const existingIds = new Set(existing.map((a) => a.id));
+    for (const def of createDefaultBankAccounts()) {
+      if (!existingIds.has(def.id)) existing.push(def);
+    }
     const updated = existing.map((a) =>
-      a.type === "checking"
+      a.id === targetId
         ? { ...a, balance: roundCents(newBalance), updatedDate: asOfDate || this.todayIso, needsVerify: false }
         : a
     );
     await this.updateBankAccounts(updated);
+  }
+
+  async setCheckingBalance(newBalance, asOfDate = null) {
+    await this.setBankAccountBalance("acct-checking", newBalance, asOfDate);
   }
 
   async updateMortgage(partialMortgage, syncBillTotal = false) {
@@ -534,6 +551,7 @@ export class HouseholdStore {
     const date = txInput.date || this.todayIso;
     const resolvedLoggedBy = txInput.loggedBy || this.getDefaultMember();
     const cardLast4 = normalizeCardLast4(txInput.cardLast4);
+    const accountId = normalizeAccountId(txInput.accountId);
     const tx = {
       id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       date,
@@ -541,6 +559,7 @@ export class HouseholdStore {
       description: String(txInput.description || merchant).trim(),
       amount,
       category: txInput.category || "Groceries & Household",
+      accountId,
       cardLast4: cardLast4 || null,
       loggedBy: resolvedLoggedBy,
       loggedByEmail: this.syncStatus?.authUser?.email || null,
@@ -573,6 +592,8 @@ export class HouseholdStore {
     const nextMerch = updates.merchant !== undefined ? String(updates.merchant).trim() : prev.merchant;
     const nextCard =
       updates.cardLast4 !== undefined ? normalizeCardLast4(updates.cardLast4) : prev.cardLast4 || null;
+    const nextAccountId =
+      updates.accountId !== undefined ? normalizeAccountId(updates.accountId) : normalizeAccountId(prev.accountId);
 
     if (nextCard && this._ensureKnownPncCards([nextCard])) {
       await this.adapter.persistStateChange(this.data, {
@@ -588,6 +609,7 @@ export class HouseholdStore {
       date: nextDate,
       amount: nextAmt,
       merchant: nextMerch,
+      accountId: nextAccountId,
       cardLast4: nextCard || null,
       fingerprint: buildTransactionFingerprint(nextDate, nextAmt, nextMerch)
     };
@@ -597,10 +619,11 @@ export class HouseholdStore {
     return updated;
   }
 
-  async batchImportTransactions(rowsToImport, loggedBy = null, defaultCardLast4 = null) {
+  async batchImportTransactions(rowsToImport, loggedBy = null, defaultCardLast4 = null, accountId = "acct-checking") {
     if (!rowsToImport.length) return 0;
     const effectiveMember = loggedBy || this.getDefaultMember();
     const fallbackCard = normalizeCardLast4(defaultCardLast4);
+    const resolvedAccountId = normalizeAccountId(accountId);
     const ops = [];
     const created = [];
     const seenCards = [];
@@ -617,6 +640,7 @@ export class HouseholdStore {
         description: row.rawDescription,
         amount: roundCents(row.amount),
         category: row.category,
+        accountId: normalizeAccountId(row.accountId || resolvedAccountId),
         cardLast4,
         loggedBy: effectiveMember,
         loggedByEmail: this.syncStatus?.authUser?.email || null,

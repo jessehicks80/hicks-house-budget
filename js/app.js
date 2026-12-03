@@ -3,7 +3,14 @@
  */
 
 import { icon } from "../vendor/icons.js";
-import { BUDGET_CATEGORIES, QUICK_ADD_MERCHANT_PRESETS, normalizeCardLast4, getCardDisplayLabel } from "./seed-data.js";
+import {
+  BUDGET_CATEGORIES,
+  QUICK_ADD_MERCHANT_PRESETS,
+  normalizeCardLast4,
+  getCardDisplayLabel,
+  normalizeAccountId,
+  getBankAccountLabel
+} from "./seed-data.js";
 import {
   shiftMonthKey,
   parseMonthKey,
@@ -35,6 +42,7 @@ let lastModalTriggerEl = null;
 let ledgerScopeMode = "MONTH"; // 'MONTH' | 'ALL'
 let ledgerCategoryFilter = "ALL";
 let ledgerMemberFilter = "ALL";
+let ledgerAccountFilter = "ALL";
 let ledgerCardFilter = "ALL";
 let ledgerSearchQuery = "";
 
@@ -276,17 +284,22 @@ function renderKpiCards(summary, data) {
       ? "Laurie Ins. starts Jan 1"
       : "Incl. Laurie Ins. ($353.89)";
 
+  const reserveParts = [];
+  if (summary.savingsOnlyBalance > 0) reserveParts.push(`Sav ${usd(summary.savingsOnlyBalance)}`);
+  if (summary.growthBalance > 0) reserveParts.push(`Growth ${usd(summary.growthBalance)}`);
+  const reserveSummaryText = reserveParts.length ? reserveParts.join(" • ") : "Checking (Main)";
+
   grid.innerHTML = `
     <article class="kpi-card" style="--kpi-bar: ${bankBarVar}">
       <div class="kpi-label">
-        <span>Checking Cash</span>
+        <span>Checking (Main)</span>
         <button type="button" class="pill ${bankNeedsSet ? "pill-warn" : "pill-ok"} pill-interactive" data-action="edit-bank-balance">
-          ${bankNeedsSet ? "+ Set Balance" : "Update Cash"}
+          ${bankNeedsSet ? "+ Set Balance" : "3 Accounts"}
         </button>
       </div>
       <div class="kpi-value mono-num">${usd(summary.checkingBalance)}</div>
       <div class="kpi-foot">
-        <span>${summary.savingsBalance > 0 ? `+${usd(summary.savingsBalance)} Sav` : "Spendable Checking"}</span>
+        <span>${reserveSummaryText}</span>
         <span class="mono-num" style="color:${summary.projectedCheckingEom >= 0 ? "var(--accent-ok)" : "var(--accent-alert)"}">
           Chk EOM: ${usd(summary.projectedCheckingEom)}
         </span>
@@ -1029,6 +1042,7 @@ function renderTransactionsView(snapshot) {
   const container = document.getElementById("view-transactions");
   const allTx = snapshot.data.transactions || [];
   const pncCards = snapshot.data.profile?.pncCards || [];
+  const bankAccounts = snapshot.data.profile?.bankAccounts || [];
   const qLower = ledgerSearchQuery.trim().toLowerCase();
 
   // Collect all known card last4s from saved cards + existing transactions
@@ -1044,6 +1058,7 @@ function renderTransactionsView(snapshot) {
       if (ledgerScopeMode === "MONTH" && !String(tx.date || "").startsWith(snapshot.selectedMonth)) return false;
       if (ledgerCategoryFilter !== "ALL" && tx.category !== ledgerCategoryFilter) return false;
       if (ledgerMemberFilter !== "ALL" && tx.loggedBy !== ledgerMemberFilter) return false;
+      if (ledgerAccountFilter !== "ALL" && normalizeAccountId(tx.accountId) !== ledgerAccountFilter) return false;
       if (ledgerCardFilter !== "ALL") {
         const txCard = normalizeCardLast4(tx.cardLast4);
         if (ledgerCardFilter === "UNASSIGNED" && txCard) return false;
@@ -1051,7 +1066,8 @@ function renderTransactionsView(snapshot) {
       }
       if (qLower) {
         const cardLabel = getCardDisplayLabel(tx.cardLast4, pncCards);
-        const hay = `${tx.merchant || ""} ${tx.description || ""} ${tx.notes || ""} ${tx.category || ""} ${cardLabel}`.toLowerCase();
+        const acctLabel = getBankAccountLabel(tx.accountId, bankAccounts);
+        const hay = `${tx.merchant || ""} ${tx.description || ""} ${tx.notes || ""} ${tx.category || ""} ${cardLabel} ${acctLabel}`.toLowerCase();
         if (!hay.includes(qLower)) return false;
       }
       return true;
@@ -1078,6 +1094,12 @@ function renderTransactionsView(snapshot) {
             <option value="ALL" ${ledgerMemberFilter === "ALL" ? "selected" : ""}>Jesse &amp; Laurie</option>
             <option value="Jesse" ${ledgerMemberFilter === "Jesse" ? "selected" : ""}>Jesse</option>
             <option value="Laurie" ${ledgerMemberFilter === "Laurie" ? "selected" : ""}>Laurie</option>
+          </select>
+          <select id="filter-ledger-account" class="form-select" style="width:auto" aria-label="Filter Account">
+            <option value="ALL" ${ledgerAccountFilter === "ALL" ? "selected" : ""}>All Accounts</option>
+            <option value="acct-checking" ${ledgerAccountFilter === "acct-checking" ? "selected" : ""}>Checking (Main)</option>
+            <option value="acct-savings" ${ledgerAccountFilter === "acct-savings" ? "selected" : ""}>Savings</option>
+            <option value="acct-growth" ${ledgerAccountFilter === "acct-growth" ? "selected" : ""}>Growth</option>
           </select>
           <select id="filter-ledger-card" class="form-select" style="width:auto" aria-label="Filter PNC Card">
             <option value="ALL" ${ledgerCardFilter === "ALL" ? "selected" : ""}>All PNC Cards</option>
@@ -1124,12 +1146,17 @@ function renderTransactionsView(snapshot) {
                     .map(
                       (tx) => {
                         const txCard = normalizeCardLast4(tx.cardLast4);
+                        const acctId = normalizeAccountId(tx.accountId);
+                        const acctLabel = getBankAccountLabel(acctId, bankAccounts);
                         return `
                   <tr>
                     <td class="mono-num">${escapeHtml(tx.date)}</td>
                     <td>
                       <strong>${escapeHtml(tx.merchant)}</strong>
-                      ${tx.notes ? `<div style="font-size:0.74rem;color:var(--text-secondary)">${escapeHtml(tx.notes)}</div>` : ""}
+                      <div style="font-size:0.74rem;color:var(--text-secondary)">
+                        <span class="pill pill-neutral" style="font-size:0.68rem;padding:1px 6px">${escapeHtml(acctLabel)}</span>
+                        ${tx.notes ? ` • ${escapeHtml(tx.notes)}` : ""}
+                      </div>
                     </td>
                     <td><span class="pill pill-neutral">${escapeHtml(tx.category)}</span></td>
                     <td>${
@@ -1169,6 +1196,10 @@ function renderTransactionsView(snapshot) {
   });
   container.querySelector("#filter-ledger-member")?.addEventListener("change", (e) => {
     ledgerMemberFilter = e.target.value;
+    renderTransactionsView(store.getSnapshot());
+  });
+  container.querySelector("#filter-ledger-account")?.addEventListener("change", (e) => {
+    ledgerAccountFilter = e.target.value;
     renderTransactionsView(store.getSnapshot());
   });
   container.querySelector("#filter-ledger-card")?.addEventListener("change", (e) => {
@@ -1233,16 +1264,25 @@ function renderCsvImporterView(snapshot) {
         </label>
       </div>
 
-      ${csvPreviewState ? renderCsvPreviewTableHtml(csvPreviewState, snapshot.data.profile?.pncCards || []) : ""}
+      ${csvPreviewState ? renderCsvPreviewTableHtml(csvPreviewState, snapshot.data.profile?.pncCards || [], snapshot.data.profile?.bankAccounts || []) : ""}
     </div>
   `;
 
   const dropzone = container.querySelector("#csv-dropzone");
   const fileInput = container.querySelector("#csv-file-input");
 
-  const handleRawCsv = (csvText) => {
+  const guessAccountFromFilename = (fileName = "") => {
+    const lower = String(fileName || "").toLowerCase();
+    if (lower.includes("growth")) return "acct-growth";
+    if (lower.includes("sav") || lower.includes("reserve")) return "acct-savings";
+    return "acct-checking";
+  };
+
+  const handleRawCsv = (csvText, fileName = "") => {
     const parsed = analyzeCsvStatement(csvText, snapshot.data.transactions, null, snapshot.data.obligations);
     parsed.rawText = csvText;
+    parsed.fileName = fileName;
+    parsed.targetAccountId = guessAccountFromFilename(fileName);
     parsed.loggedBy = store.getDefaultMember();
     parsed.defaultCardLast4 = "";
     parsed.applyDetectedBalance = Boolean(parsed.detectedBalance);
@@ -1262,12 +1302,12 @@ function renderCsvImporterView(snapshot) {
     e.preventDefault();
     dropzone.classList.remove("dragover");
     const file = e.dataTransfer?.files?.[0];
-    if (file) file.text().then(handleRawCsv);
+    if (file) file.text().then((txt) => handleRawCsv(txt, file.name));
   });
 
   fileInput.addEventListener("change", (e) => {
     const file = e.target.files?.[0];
-    if (file) file.text().then(handleRawCsv);
+    if (file) file.text().then((txt) => handleRawCsv(txt, file.name));
   });
 
   container.querySelector("#btn-load-sample-csv")?.addEventListener("click", async () => {
@@ -1275,7 +1315,7 @@ function renderCsvImporterView(snapshot) {
       const res = await fetch("./sample-data/hicks-sample-statement.csv");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
-      handleRawCsv(text);
+      handleRawCsv(text, "hicks-sample-statement.csv");
     } catch (err) {
       showToast(`Could not load sample CSV: ${err.message}`);
     }
@@ -1302,10 +1342,14 @@ function renderCsvImporterView(snapshot) {
       };
       const prevLoggedBy = csvPreviewState.loggedBy;
       const prevDefaultCard = csvPreviewState.defaultCardLast4;
+      const prevTargetAcct = csvPreviewState.targetAccountId;
+      const prevFileName = csvPreviewState.fileName;
       const prevApplyBal = csvPreviewState.applyDetectedBalance;
       const raw = csvPreviewState.rawText;
       csvPreviewState = analyzeCsvStatement(raw, snapshot.data.transactions, nextOverrides, snapshot.data.obligations);
       csvPreviewState.rawText = raw;
+      csvPreviewState.fileName = prevFileName;
+      csvPreviewState.targetAccountId = prevTargetAcct || "acct-checking";
       csvPreviewState.loggedBy = prevLoggedBy;
       csvPreviewState.defaultCardLast4 = prevDefaultCard;
       csvPreviewState.applyDetectedBalance = prevApplyBal && Boolean(csvPreviewState.detectedBalance);
@@ -1339,8 +1383,14 @@ function renderCsvImporterView(snapshot) {
         const commitBtn = container.querySelector("#btn-commit-csv-import");
         if (readyPill) readyPill.textContent = `${csvPreviewState.stats.ready} Ready to Import`;
         if (commitBtn) {
-          commitBtn.disabled = csvPreviewState.stats.ready === 0;
-          commitBtn.querySelector("span").textContent = `Batch Import ${csvPreviewState.stats.ready} Transactions`;
+          const canCommit =
+            csvPreviewState.stats.ready > 0 ||
+            Boolean(csvPreviewState.applyDetectedBalance && csvPreviewState.detectedBalance);
+          commitBtn.disabled = !canCommit;
+          commitBtn.querySelector("span").textContent =
+            csvPreviewState.stats.ready > 0
+              ? `Batch Import ${csvPreviewState.stats.ready} Transactions`
+              : "Update Account Balance";
         }
       });
     });
@@ -1372,6 +1422,11 @@ function renderCsvImporterView(snapshot) {
       });
     });
 
+    container.querySelector("#csv-target-account")?.addEventListener("change", (e) => {
+      csvPreviewState.targetAccountId = normalizeAccountId(e.target.value);
+      renderCsvImporterView(store.getSnapshot());
+    });
+
     container.querySelector("#csv-import-member")?.addEventListener("change", (e) => {
       csvPreviewState.loggedBy = e.target.value;
     });
@@ -1382,6 +1437,13 @@ function renderCsvImporterView(snapshot) {
 
     container.querySelector("#csv-apply-detected-balance")?.addEventListener("change", (e) => {
       csvPreviewState.applyDetectedBalance = e.target.checked;
+      const commitBtn = container.querySelector("#btn-commit-csv-import");
+      if (commitBtn) {
+        const canCommit =
+          csvPreviewState.stats.ready > 0 ||
+          Boolean(csvPreviewState.applyDetectedBalance && csvPreviewState.detectedBalance);
+        commitBtn.disabled = !canCommit;
+      }
     });
 
     // Safe Income modal open instead of wiping Laurie's stream (FA-1 fix!)
@@ -1391,23 +1453,41 @@ function renderCsvImporterView(snapshot) {
 
     container.querySelector("#btn-commit-csv-import")?.addEventListener("click", async () => {
       const selectedRows = csvPreviewState.rows.filter((r) => r.selected);
+      const targetAcctId = normalizeAccountId(csvPreviewState.targetAccountId);
+      const acctLabel = getBankAccountLabel(targetAcctId, store.data.profile?.bankAccounts || []);
+      let updatedBal = false;
       if (csvPreviewState.applyDetectedBalance && csvPreviewState.detectedBalance) {
-        await store.setCheckingBalance(csvPreviewState.detectedBalance.amount, csvPreviewState.detectedBalance.isoDate);
+        await store.setBankAccountBalance(
+          targetAcctId,
+          csvPreviewState.detectedBalance.amount,
+          csvPreviewState.detectedBalance.isoDate
+        );
+        updatedBal = true;
       }
       const count = await store.batchImportTransactions(
         selectedRows,
         csvPreviewState.loggedBy || store.getDefaultMember(),
-        csvPreviewState.defaultCardLast4 || null
+        csvPreviewState.defaultCardLast4 || null,
+        targetAcctId
       );
       csvPreviewState = null;
-      showToast(`Imported ${count} household transactions & reconciled matched bills!`);
+      if (count > 0) {
+        showToast(
+          `Imported ${count} ${acctLabel} transaction${count === 1 ? "" : "s"}${updatedBal ? " & updated balance" : ""}!`
+        );
+      } else if (updatedBal) {
+        showToast(`Updated ${acctLabel} balance!`);
+      }
       store.setActiveTab("dashboard");
     });
   }
 }
 
-function renderCsvPreviewTableHtml(preview, pncCards = []) {
+function renderCsvPreviewTableHtml(preview, pncCards = [], bankAccounts = []) {
   const { headers, mapping, rows, stats, detectedBalance } = preview;
+  const targetAcctId = normalizeAccountId(preview.targetAccountId);
+  const targetAcctLabel = getBankAccountLabel(targetAcctId, bankAccounts);
+  const canCommit = stats.ready > 0 || Boolean(preview.applyDetectedBalance && detectedBalance);
   const headerOptions = (selectedIdx, includeNone = false) =>
     (includeNone ? `<option value="-1" ${selectedIdx === -1 ? "selected" : ""}>(None)</option>` : "") +
     headers.map((h, i) => `<option value="${i}" ${i === selectedIdx ? "selected" : ""}>${escapeHtml(h || `Column ${i + 1}`)}</option>`).join("");
@@ -1424,7 +1504,7 @@ function renderCsvPreviewTableHtml(preview, pncCards = []) {
           <div style="background:color-mix(in srgb, var(--accent-ok) 15%, var(--bg-elevated));border:1px solid var(--accent-ok);padding:12px 14px;border-radius:12px;margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px">
             <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:0.86rem">
               <input type="checkbox" id="csv-apply-detected-balance" ${preview.applyDetectedBalance ? "checked" : ""} style="width:20px;height:20px" />
-              <span><strong>Detected Closing Bank Balance:</strong> Update Primary Checking Balance to <strong class="mono-num">${usd(detectedBalance.amount)}</strong> (as of ${escapeHtml(detectedBalance.isoDate)})</span>
+              <span><strong>Detected Closing Balance:</strong> Update <strong>${escapeHtml(targetAcctLabel)}</strong> Balance to <strong class="mono-num">${usd(detectedBalance.amount)}</strong> (as of ${escapeHtml(detectedBalance.isoDate)})</span>
             </label>
           </div>
         `
@@ -1457,6 +1537,11 @@ function renderCsvPreviewTableHtml(preview, pncCards = []) {
         </div>
 
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <select id="csv-target-account" class="form-select" style="width:auto" aria-label="Target Bank Account">
+            <option value="acct-checking" ${targetAcctId === "acct-checking" ? "selected" : ""}>Account: Checking (Main)</option>
+            <option value="acct-savings" ${targetAcctId === "acct-savings" ? "selected" : ""}>Account: Savings</option>
+            <option value="acct-growth" ${targetAcctId === "acct-growth" ? "selected" : ""}>Account: Growth</option>
+          </select>
           <input
             type="text"
             id="csv-import-card"
@@ -1473,8 +1558,8 @@ function renderCsvPreviewTableHtml(preview, pncCards = []) {
             <option value="Jesse" ${preview.loggedBy === "Jesse" ? "selected" : ""}>Tag: Jesse</option>
             <option value="Laurie" ${preview.loggedBy === "Laurie" ? "selected" : ""}>Tag: Laurie</option>
           </select>
-          <button type="button" class="btn btn-primary tap-target" id="btn-commit-csv-import" ${stats.ready === 0 ? "disabled" : ""}>
-            ${icon("check", 17)} <span>Batch Import ${stats.ready} Transactions</span>
+          <button type="button" class="btn btn-primary tap-target" id="btn-commit-csv-import" ${!canCommit ? "disabled" : ""}>
+            ${icon("check", 17)} <span>${stats.ready > 0 ? `Batch Import ${stats.ready} Transactions` : "Update Account Balance"}</span>
           </button>
         </div>
       </div>
@@ -1705,8 +1790,23 @@ function openQuickAddModal(triggerEl = null) {
         </select>
       </div>
       <div class="form-field">
+        <label for="qa-account">Account</label>
+        <select id="qa-account" class="form-select">
+          <option value="acct-checking" selected>Checking (Main)</option>
+          <option value="acct-savings">Savings</option>
+          <option value="acct-growth">Growth</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-grid-2">
+      <div class="form-field">
         <label for="qa-card">PNC Card (Last 4, Optional)</label>
         <input type="text" id="qa-card" list="qa-pnc-cards-list" maxlength="4" class="form-input mono-num" placeholder="e.g. 1234" />
+      </div>
+      <div class="form-field">
+        <label for="qa-notes">Receipt Notes (Optional)</label>
+        <input type="text" id="qa-notes" class="form-input" placeholder="e.g. Family groceries / Rogue tank fill" />
       </div>
     </div>
 
@@ -1716,11 +1816,6 @@ function openQuickAddModal(triggerEl = null) {
         <button type="button" class="${selectedMember === "Jesse" ? "active" : ""}" data-member="Jesse">Jesse (TheSloth)</button>
         <button type="button" class="${selectedMember === "Laurie" ? "active" : ""}" data-member="Laurie">Laurie</button>
       </div>
-    </div>
-
-    <div class="form-field">
-      <label for="qa-notes">Receipt Notes (Optional)</label>
-      <input type="text" id="qa-notes" class="form-input" placeholder="e.g. Family groceries / Rogue tank fill" />
     </div>
 
     <div class="modal-sticky-footer">
@@ -1785,6 +1880,7 @@ function openQuickAddModal(triggerEl = null) {
       amount: val,
       merchant: merchInput.value || catSelect.value,
       category: catSelect.value,
+      accountId: root.querySelector("#qa-account").value,
       cardLast4: root.querySelector("#qa-card").value,
       date: root.querySelector("#qa-date").value || store.todayIso,
       loggedBy: selectedMember,
@@ -1848,14 +1944,24 @@ function openEditTransactionModal(txId, triggerEl = null) {
         </select>
       </div>
       <div class="form-field">
-        <label for="etx-card">PNC Card (Last 4)</label>
-        <input type="text" id="etx-card" list="etx-pnc-cards-list" maxlength="4" class="form-input mono-num" placeholder="e.g. 1234" value="${escapeHtml(tx.cardLast4 || "")}" />
+        <label for="etx-account">Account</label>
+        <select id="etx-account" class="form-select">
+          <option value="acct-checking" ${normalizeAccountId(tx.accountId) === "acct-checking" ? "selected" : ""}>Checking (Main)</option>
+          <option value="acct-savings" ${normalizeAccountId(tx.accountId) === "acct-savings" ? "selected" : ""}>Savings</option>
+          <option value="acct-growth" ${normalizeAccountId(tx.accountId) === "acct-growth" ? "selected" : ""}>Growth</option>
+        </select>
       </div>
     </div>
 
-    <div class="form-field">
-      <label for="etx-notes">Notes</label>
-      <input type="text" id="etx-notes" class="form-input" value="${escapeHtml(tx.notes || "")}" />
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label for="etx-card">PNC Card (Last 4)</label>
+        <input type="text" id="etx-card" list="etx-pnc-cards-list" maxlength="4" class="form-input mono-num" placeholder="e.g. 1234" value="${escapeHtml(tx.cardLast4 || "")}" />
+      </div>
+      <div class="form-field">
+        <label for="etx-notes">Notes</label>
+        <input type="text" id="etx-notes" class="form-input" value="${escapeHtml(tx.notes || "")}" />
+      </div>
     </div>
 
     <button type="button" class="btn btn-primary tap-target" id="etx-save" style="width:100%">
@@ -1878,6 +1984,7 @@ function openEditTransactionModal(txId, triggerEl = null) {
       date: root.querySelector("#etx-date").value,
       loggedBy: root.querySelector("#etx-member").value,
       category: root.querySelector("#etx-category").value,
+      accountId: root.querySelector("#etx-account").value,
       cardLast4: root.querySelector("#etx-card").value,
       notes: root.querySelector("#etx-notes").value
     });
@@ -2137,21 +2244,28 @@ function openEditObligationModal(billId, triggerEl = null) {
   });
 }
 
-/* 4. Household Bank Account Balances Modal (EP-1 Separated Checking vs Protected Savings!) */
+/* 4. Household Bank Account Balances Modal (Checking (Main), Savings, and Growth) */
 function openBankBalanceModal(triggerEl = null) {
   const snap = store.getSnapshot();
   const accounts = snap.data.profile.bankAccounts || [];
-  const checking = accounts.find((a) => a.type === "checking") || {
+  const checking = accounts.find((a) => a.id === "acct-checking" || a.type === "checking") || {
     id: "acct-checking",
-    name: "Primary Household Checking",
+    name: "Checking (Main)",
     type: "checking",
     balance: 0,
     updatedDate: snap.todayIso
   };
-  const savings = accounts.find((a) => a.type !== "checking") || {
+  const savings = accounts.find((a) => a.id === "acct-savings" || a.type === "savings") || {
     id: "acct-savings",
-    name: "Household Savings / Reserve",
+    name: "Savings",
     type: "savings",
+    balance: 0,
+    updatedDate: snap.todayIso
+  };
+  const growth = accounts.find((a) => a.id === "acct-growth" || a.type === "growth") || {
+    id: "acct-growth",
+    name: "Growth",
+    type: "growth",
     balance: 0,
     updatedDate: snap.todayIso
   };
@@ -2164,15 +2278,15 @@ function openBankBalanceModal(triggerEl = null) {
     </div>
 
     <p style="font-size:0.82rem;color:var(--text-secondary);margin-top:0">
-      <strong>Spendable Checking EOM</strong> is tracked separately from <strong>Protected Savings</strong>. It automatically adds remaining paychecks after your snapshot date and subtracts only unpaid bills &amp; post-snapshot receipts.
+      <strong>Checking (Main)</strong> powers your Spendable Checking EOM math, while <strong>Savings</strong> and <strong>Growth</strong> stay protected from Checking overdraft math. Upload a CSV for any account to auto-fill its closing balance.
     </p>
 
     <div style="background:var(--bg-elevated);padding:12px;border-radius:12px;margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
-        <strong>Primary Household Checking</strong>
+        <strong>Checking (Main)</strong>
         <label class="pill pill-ok pill-interactive file-upload-label" style="cursor:pointer">
-          <input type="file" accept=".csv,text/csv" id="bank-bal-csv-file" class="sr-only" />
-          <span>📄 Auto-Read from Bank CSV</span>
+          <input type="file" accept=".csv,text/csv" id="bank-bal-csv-checking" class="sr-only" />
+          <span>📄 Auto-Read from CSV</span>
         </label>
       </div>
       <div class="form-grid-2">
@@ -2187,11 +2301,43 @@ function openBankBalanceModal(triggerEl = null) {
       </div>
     </div>
 
+    <div style="background:var(--bg-elevated);padding:12px;border-radius:12px;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+        <strong>Savings</strong>
+        <label class="pill pill-neutral pill-interactive file-upload-label" style="cursor:pointer">
+          <input type="file" accept=".csv,text/csv" id="bank-bal-csv-savings" class="sr-only" />
+          <span>📄 Auto-Read from CSV</span>
+        </label>
+      </div>
+      <div class="form-grid-2">
+        <div>
+          <label for="bank-savings-amt" style="font-size:0.74rem;color:var(--text-secondary)">Current Savings Balance (USD)</label>
+          <input type="number" step="0.01" id="bank-savings-amt" class="form-input mono-num" value="${savings.balance}" />
+        </div>
+        <div>
+          <label for="bank-savings-date" style="font-size:0.74rem;color:var(--text-secondary)">Snapshot As-Of Date</label>
+          <input type="date" id="bank-savings-date" class="form-input mono-num" value="${savings.updatedDate || snap.todayIso}" />
+        </div>
+      </div>
+    </div>
+
     <div style="background:var(--bg-elevated);padding:12px;border-radius:12px;margin-bottom:14px">
-      <strong>Protected Household Savings / Buffer Reserve</strong>
-      <div style="margin-top:8px">
-        <label for="bank-savings-amt" style="font-size:0.74rem;color:var(--text-secondary)">Current Savings Balance (USD — kept separate from Checking overdraft math)</label>
-        <input type="number" step="0.01" id="bank-savings-amt" class="form-input mono-num" value="${savings.balance}" />
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+        <strong>Growth</strong>
+        <label class="pill pill-neutral pill-interactive file-upload-label" style="cursor:pointer">
+          <input type="file" accept=".csv,text/csv" id="bank-bal-csv-growth" class="sr-only" />
+          <span>📄 Auto-Read from CSV</span>
+        </label>
+      </div>
+      <div class="form-grid-2">
+        <div>
+          <label for="bank-growth-amt" style="font-size:0.74rem;color:var(--text-secondary)">Current Growth Balance (USD)</label>
+          <input type="number" step="0.01" id="bank-growth-amt" class="form-input mono-num" value="${growth.balance}" />
+        </div>
+        <div>
+          <label for="bank-growth-date" style="font-size:0.74rem;color:var(--text-secondary)">Snapshot As-Of Date</label>
+          <input type="date" id="bank-growth-date" class="form-input mono-num" value="${growth.updatedDate || snap.todayIso}" />
+        </div>
       </div>
     </div>
 
@@ -2206,14 +2352,18 @@ function openBankBalanceModal(triggerEl = null) {
 
   const root = document.getElementById("modal-root");
   const chkInput = root.querySelector("#bank-checking-amt");
+  const chkDateInput = root.querySelector("#bank-checking-date");
   const savInput = root.querySelector("#bank-savings-amt");
-  const dateInput = root.querySelector("#bank-checking-date");
+  const savDateInput = root.querySelector("#bank-savings-date");
+  const groInput = root.querySelector("#bank-growth-amt");
+  const groDateInput = root.querySelector("#bank-growth-date");
   const previewBox = root.querySelector("#bank-eom-preview");
 
   const updatePreview = () => {
     const chk = parseFloat(chkInput.value) || 0;
     const sav = parseFloat(savInput.value) || 0;
-    const asOf = dateInput.value || snap.todayIso;
+    const gro = parseFloat(groInput.value) || 0;
+    const asOf = chkDateInput.value || snap.todayIso;
     const remPays = (snap.summary.paydayEvents || [])
       .filter((p) => p.isoDate > asOf)
       .reduce((s, p) => s + p.amount, 0);
@@ -2222,10 +2372,11 @@ function openBankBalanceModal(triggerEl = null) {
       snap.summary.unpaidCashSinkingOutflows +
       snap.summary.renewalUncoveredCashDue;
     const chkEom = chk + remPays - unpaidOutflows;
+    const totalProtected = sav + gro;
 
     previewBox.innerHTML = `
       <div style="display:flex;justify-content:space-between;margin-bottom:4px">
-        <span>Checking Cash (${escapeHtml(asOf)}):</span>
+        <span>Checking (Main) (${escapeHtml(asOf)}):</span>
         <strong class="mono-num">${usd(chk)}</strong>
       </div>
       <div style="display:flex;justify-content:space-between;margin-bottom:4px;color:var(--accent-ok)">
@@ -2237,14 +2388,14 @@ function openBankBalanceModal(triggerEl = null) {
         <span class="mono-num">-${usd(unpaidOutflows)}</span>
       </div>
       <div style="display:flex;justify-content:space-between;padding-top:6px;border-top:1px solid var(--border-subtle)">
-        <strong>Projected Spendable Checking EOM:</strong>
+        <strong>Projected Checking (Main) EOM:</strong>
         <strong class="mono-num" style="color:${chkEom >= 0 ? "var(--accent-ok)" : "var(--accent-alert)"}">${usd(chkEom)}</strong>
       </div>
       ${
-        sav > 0
+        totalProtected > 0
           ? `<div style="display:flex;justify-content:space-between;margin-top:4px;color:var(--text-secondary)">
-              <span>+ Protected Savings Reserve:</span>
-              <span class="mono-num">${usd(sav)} (Total Cash EOM: ${usd(chkEom + sav)})</span>
+              <span>+ Savings (${usd(sav)}) &amp; Growth (${usd(gro)}):</span>
+              <span class="mono-num">${usd(totalProtected)} (Total Cash EOM: ${usd(chkEom + totalProtected)})</span>
             </div>`
           : ""
       }
@@ -2253,39 +2404,53 @@ function openBankBalanceModal(triggerEl = null) {
 
   chkInput.addEventListener("input", updatePreview);
   savInput.addEventListener("input", updatePreview);
-  dateInput.addEventListener("change", updatePreview);
+  groInput.addEventListener("input", updatePreview);
+  chkDateInput.addEventListener("change", updatePreview);
   updatePreview();
 
-  root.querySelector("#bank-bal-csv-file")?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    const parsed = analyzeCsvStatement(text, snap.data.transactions, null, snap.data.obligations);
-    if (parsed.detectedBalance) {
-      chkInput.value = parsed.detectedBalance.amount.toFixed(2);
-      dateInput.value = parsed.detectedBalance.isoDate;
-      updatePreview();
-      showToast(`Auto-filled ${usd(parsed.detectedBalance.amount)} from CSV Balance column!`);
-    } else {
-      showToast("No 'Balance' column found in that CSV — please type your current balance directly.");
-    }
-  });
+  const wireCsvReader = (selector, amtEl, dateEl, label) => {
+    root.querySelector(selector)?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      const parsed = analyzeCsvStatement(text, snap.data.transactions, null, snap.data.obligations);
+      if (parsed.detectedBalance) {
+        amtEl.value = parsed.detectedBalance.amount.toFixed(2);
+        dateEl.value = parsed.detectedBalance.isoDate;
+        updatePreview();
+        showToast(`Auto-filled ${label}: ${usd(parsed.detectedBalance.amount)} from CSV!`);
+      } else {
+        showToast(`No 'Balance' column found in that ${label} CSV — please type the balance directly.`);
+      }
+    });
+  };
+
+  wireCsvReader("#bank-bal-csv-checking", chkInput, chkDateInput, "Checking (Main)");
+  wireCsvReader("#bank-bal-csv-savings", savInput, savDateInput, "Savings");
+  wireCsvReader("#bank-bal-csv-growth", groInput, groDateInput, "Growth");
 
   root.querySelector("#bank-save-btn").addEventListener("click", async () => {
     await store.updateBankAccounts([
       {
         id: "acct-checking",
-        name: "Primary Household Checking",
+        name: "Checking (Main)",
         type: "checking",
         balance: Number.isFinite(parseFloat(chkInput.value)) ? parseFloat(chkInput.value) : 0,
-        updatedDate: dateInput.value || snap.todayIso
+        updatedDate: chkDateInput.value || snap.todayIso
       },
       {
         id: "acct-savings",
-        name: "Household Savings / Reserve",
+        name: "Savings",
         type: "savings",
         balance: Number.isFinite(parseFloat(savInput.value)) ? parseFloat(savInput.value) : 0,
-        updatedDate: dateInput.value || snap.todayIso
+        updatedDate: savDateInput.value || snap.todayIso
+      },
+      {
+        id: "acct-growth",
+        name: "Growth",
+        type: "growth",
+        balance: Number.isFinite(parseFloat(groInput.value)) ? parseFloat(groInput.value) : 0,
+        updatedDate: groDateInput.value || snap.todayIso
       }
     ]);
     closeModal();

@@ -74,7 +74,7 @@ export function createDefaultBankAccounts() {
   return [
     {
       id: "acct-checking",
-      name: "Primary Household Checking",
+      name: "Checking (Main)",
       type: "checking",
       balance: 0,
       updatedDate: "2026-11-27",
@@ -82,8 +82,16 @@ export function createDefaultBankAccounts() {
     },
     {
       id: "acct-savings",
-      name: "Household Savings / Reserve",
+      name: "Savings",
       type: "savings",
+      balance: 0,
+      updatedDate: "2026-11-27",
+      needsVerify: false
+    },
+    {
+      id: "acct-growth",
+      name: "Growth",
+      type: "growth",
       balance: 0,
       updatedDate: "2026-11-27",
       needsVerify: false
@@ -135,6 +143,22 @@ export function getCardDisplayLabel(cardLast4, pncCards = []) {
     return String(found.label).trim();
   }
   return `PNC •••• ${norm}`;
+}
+
+export function normalizeAccountId(raw) {
+  const str = String(raw || "").trim().toLowerCase();
+  if (!str) return "acct-checking";
+  if (str === "acct-growth" || str === "growth" || str.includes("growth")) return "acct-growth";
+  if (str === "acct-savings" || str === "savings" || str.includes("sav") || str.includes("reserve")) return "acct-savings";
+  return "acct-checking";
+}
+
+export function getBankAccountLabel(accountId, bankAccounts = []) {
+  const norm = normalizeAccountId(accountId);
+  const defaults = createDefaultBankAccounts();
+  const list = Array.isArray(bankAccounts) && bankAccounts.length ? bankAccounts : defaults;
+  const found = list.find((a) => a.id === norm) || defaults.find((a) => a.id === norm);
+  return found?.name || "Checking (Main)";
 }
 
 export function createInitialHouseholdSeed() {

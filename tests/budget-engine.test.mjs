@@ -240,3 +240,39 @@ test("PNC Card Number Extraction (Column + Description/Memo) & Spend Breakdown R
   assert.equal(summary.spendByCard[2].total, 54.50);
 });
 
+test("Checking (Main), Savings, and Growth 3-Account Tracking & EOM Isolation", () => {
+  const seed = createInitialHouseholdSeed();
+  assert.equal(seed.profile.bankAccounts.length, 3);
+  assert.deepEqual(
+    seed.profile.bankAccounts.map((a) => a.id),
+    ["acct-checking", "acct-savings", "acct-growth"]
+  );
+
+  seed.profile.bankAccounts = [
+    { id: "acct-checking", name: "Checking (Main)", type: "checking", balance: 1500.00, updatedDate: "2026-11-27", needsVerify: false },
+    { id: "acct-savings", name: "Savings", type: "savings", balance: 2500.00, updatedDate: "2026-11-27", needsVerify: false },
+    { id: "acct-growth", name: "Growth", type: "growth", balance: 5000.00, updatedDate: "2026-11-27", needsVerify: false }
+  ];
+  seed.billStatuses = {};
+  // Mark all obligations paid so only post-snapshot Checking receipts affect EOM
+  seed.obligations.forEach((ob) => {
+    seed.billStatuses[`2026-11_${ob.id}`] = { status: "paid", monthKey: "2026-11", billId: ob.id };
+  });
+  seed.transactions = [
+    { id: "chk-1", date: "2026-11-28", merchant: "Kroger", amount: 100.00, category: "Groceries & Household", accountId: "acct-checking" },
+    { id: "sav-1", date: "2026-11-28", merchant: "Savings Transfer", amount: 250.00, category: "Sinking Funds & Bulk Reserve", accountId: "acct-savings" },
+    { id: "gro-1", date: "2026-11-28", merchant: "Growth Transfer", amount: 400.00, category: "Sinking Funds & Bulk Reserve", accountId: "acct-growth" }
+  ];
+
+  const summary = computeMonthlySummary(seed, "2026-11", "2026-11-27");
+  assert.equal(summary.checkingBalance, 1500.00);
+  assert.equal(summary.savingsOnlyBalance, 2500.00);
+  assert.equal(summary.growthBalance, 5000.00);
+  assert.equal(summary.savingsBalance, 7500.00);
+  assert.equal(summary.totalBankBalance, 9000.00);
+  // Only the $100 Checking (Main) receipt reduces projectedCheckingEom, not Savings/Growth!
+  assert.equal(summary.projectedCheckingEom, 1400.00);
+  assert.equal(summary.projectedEomBankBalance, 8900.00);
+});
+
+

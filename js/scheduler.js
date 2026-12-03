@@ -3,7 +3,7 @@
  * Pure ES6 functions — deterministic and verified in Node (`node --test`) and Browser.
  */
 
-import { normalizeCardLast4, getCardDisplayLabel } from "./seed-data.js";
+import { normalizeCardLast4, getCardDisplayLabel, normalizeAccountId } from "./seed-data.js";
 
 export function roundCents(value) {
   const n = Number(value);
@@ -638,15 +638,21 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     }))
     .sort((a, b) => b.total - a.total);
 
-  // 5. Spendable Checking EOM vs Protected Savings Separation (EP-1 fix)
+  // 5. Spendable Checking EOM vs Protected Savings & Growth Separation (EP-1 fix)
   const bankAccounts = Array.isArray(profile?.bankAccounts) ? profile.bankAccounts : [];
-  const checkingAcct = bankAccounts.find((a) => a.type === "checking");
+  const checkingAcct = bankAccounts.find((a) => a.type === "checking" || a.id === "acct-checking");
   const checkingUpdatedDate = checkingAcct?.updatedDate || todayIso;
   const checkingBalance = roundCents(
-    bankAccounts.filter((a) => a.type === "checking").reduce((s, a) => s + (Number(a.balance) || 0), 0)
+    bankAccounts.filter((a) => a.type === "checking" || a.id === "acct-checking").reduce((s, a) => s + (Number(a.balance) || 0), 0)
+  );
+  const savingsOnlyBalance = roundCents(
+    bankAccounts.filter((a) => a.type === "savings" || a.id === "acct-savings").reduce((s, a) => s + (Number(a.balance) || 0), 0)
+  );
+  const growthBalance = roundCents(
+    bankAccounts.filter((a) => a.type === "growth" || a.id === "acct-growth").reduce((s, a) => s + (Number(a.balance) || 0), 0)
   );
   const savingsBalance = roundCents(
-    bankAccounts.filter((a) => a.type !== "checking").reduce((s, a) => s + (Number(a.balance) || 0), 0)
+    bankAccounts.filter((a) => a.type !== "checking" && a.id !== "acct-checking").reduce((s, a) => s + (Number(a.balance) || 0), 0)
   );
   const totalBankBalance = roundCents(checkingBalance + savingsBalance);
   const hasBankBalanceConfigured = Boolean(
@@ -660,10 +666,15 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
       .reduce((s, p) => s + p.amount, 0)
   );
 
-  // Unlinked Quick-Add receipts dated AFTER `checkingUpdatedDate` that haven't settled in the snapshot yet
+  // Unlinked Quick-Add receipts dated AFTER `checkingUpdatedDate` on Checking (Main) that haven't settled in the snapshot yet
   const postSnapshotUnlinkedSpend = roundCents(
     monthTransactions
-      .filter((tx) => tx.date > checkingUpdatedDate && !findMatchingObligationForTransaction(tx, obligations))
+      .filter(
+        (tx) =>
+          tx.date > checkingUpdatedDate &&
+          normalizeAccountId(tx.accountId) === "acct-checking" &&
+          !findMatchingObligationForTransaction(tx, obligations)
+      )
       .reduce((s, tx) => s + roundCents(tx.amount || 0), 0)
   );
 
@@ -727,8 +738,11 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     unpaidFixedBillsRemaining,
     unpaidCashSinkingOutflows,
     renewalUncoveredCashDue,
+    bankAccounts,
     checkingBalance,
     checkingUpdatedDate,
+    savingsOnlyBalance,
+    growthBalance,
     savingsBalance,
     totalBankBalance,
     hasBankBalanceConfigured,
