@@ -9,7 +9,8 @@ import {
   createInitialHouseholdSeed,
   createDefaultBankAccounts,
   createConfirmedIncomeStreams,
-  containsExcludedBusinessKeyword
+  containsExcludedBusinessKeyword,
+  normalizeCardLast4
 } from "./seed-data.js";
 import { computeMonthlySummary, roundCents, shiftMonthKey } from "./scheduler.js";
 import { buildTransactionFingerprint } from "./csv-importer.js";
@@ -21,6 +22,9 @@ function upgradeHouseholdDataSchema(incoming) {
 
   if (!Array.isArray(incoming.profile.bankAccounts)) {
     incoming.profile.bankAccounts = createDefaultBankAccounts();
+  }
+  if (!Array.isArray(incoming.profile.pncCards)) {
+    incoming.profile.pncCards = [];
   }
   if (!incoming.profile.settings) {
     incoming.profile.settings = { bubbaFoodMode: "run_rate", primeBillingMode: "monthly", costcoTier: "gold", incomeSchemaVersion: 2 };
@@ -466,6 +470,54 @@ export class HouseholdStore {
     this._notify();
   }
 
+  _ensureKnownPncCards(last4List = []) {
+    if (!Array.isArray(this.data.profile.pncCards)) {
+      this.data.profile.pncCards = [];
+    }
+    let changed = false;
+    for (const raw of last4List) {
+      const last4 = normalizeCardLast4(raw);
+      if (!last4) continue;
+      const exists = this.data.profile.pncCards.some((c) => normalizeCardLast4(c.last4) === last4);
+      if (!exists) {
+        this.data.profile.pncCards.push({
+          id: `card-${last4}`,
+          last4,
+          label: `PNC •••• ${last4}`,
+          owner: "Shared",
+          cardType: "debit"
+        });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  async updatePncCards(cards = []) {
+    const cleaned = [];
+    const seen = new Set();
+    for (const c of cards) {
+      const last4 = normalizeCardLast4(c.last4);
+      if (!last4 || seen.has(last4)) continue;
+      seen.add(last4);
+      cleaned.push({
+        id: c.id || `card-${last4}`,
+        last4,
+        label: String(c.label || "").trim() || `PNC •••• ${last4}`,
+        owner: c.owner || "Shared",
+        cardType: c.cardType || "debit"
+      });
+    }
+    this.data.profile.pncCards = cleaned;
+    this.data.profile.updatedAt = new Date().toISOString();
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "pncCards",
+      value: this.data.profile.pncCards
+    });
+    this._notify();
+  }
+
   async addTransaction(txInput) {
     const amount = roundCents(txInput.amount || 0);
     if (amount <= 0) return { error: "Amount must be greater than $0.00" };
@@ -481,6 +533,7 @@ export class HouseholdStore {
 
     const date = txInput.date || this.todayIso;
     const resolvedLoggedBy = txInput.loggedBy || this.getDefaultMember();
+    const cardLast4 = normalizeCardLast4(txInput.cardLast4);
     const tx = {
       id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       date,
@@ -488,6 +541,7 @@ export class HouseholdStore {
       description: String(txInput.description || merchant).trim(),
       amount,
       category: txInput.category || "Groceries & Household",
+      cardLast4: cardLast4 || null,
       loggedBy: resolvedLoggedBy,
       loggedByEmail: this.syncStatus?.authUser?.email || null,
       source: txInput.source || "quick_add",
@@ -495,6 +549,14 @@ export class HouseholdStore {
       fingerprint: buildTransactionFingerprint(date, amount, merchant),
       createdAt: new Date().toISOString()
     };
+
+    if (cardLast4 && this._ensureKnownPncCards([cardLast4])) {
+      await this.adapter.persistStateChange(this.data, {
+        type: "profileField",
+        field: "pncCards",
+        value: this.data.profile.pncCards
+      });
+    }
 
     this.data.transactions = [tx, ...this.data.transactions];
     await this.adapter.persistStateChange(this.data, { type: "transaction", item: tx });
@@ -509,6 +571,16 @@ export class HouseholdStore {
     const nextDate = updates.date || prev.date;
     const nextAmt = updates.amount !== undefined ? roundCents(updates.amount) : prev.amount;
     const nextMerch = updates.merchant !== undefined ? String(updates.merchant).trim() : prev.merchant;
+    const nextCard =
+      updates.cardLast4 !== undefined ? normalizeCardLast4(updates.cardLast4) : prev.cardLast4 || null;
+
+    if (nextCard && this._ensureKnownPncCards([nextCard])) {
+      await this.adapter.persistStateChange(this.data, {
+        type: "profileField",
+        field: "pncCards",
+        value: this.data.profile.pncCards
+      });
+    }
 
     const updated = {
       ...prev,
@@ -516,6 +588,7 @@ export class HouseholdStore {
       date: nextDate,
       amount: nextAmt,
       merchant: nextMerch,
+      cardLast4: nextCard || null,
       fingerprint: buildTransactionFingerprint(nextDate, nextAmt, nextMerch)
     };
     this.data.transactions[idx] = updated;
@@ -524,14 +597,19 @@ export class HouseholdStore {
     return updated;
   }
 
-  async batchImportTransactions(rowsToImport, loggedBy = null) {
+  async batchImportTransactions(rowsToImport, loggedBy = null, defaultCardLast4 = null) {
     if (!rowsToImport.length) return 0;
     const effectiveMember = loggedBy || this.getDefaultMember();
+    const fallbackCard = normalizeCardLast4(defaultCardLast4);
     const ops = [];
     const created = [];
+    const seenCards = [];
 
     rowsToImport.forEach((row, idx) => {
       const txId = `tx-csv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      const cardLast4 = normalizeCardLast4(row.cardLast4) || fallbackCard || null;
+      if (cardLast4) seenCards.push(cardLast4);
+
       const tx = {
         id: txId,
         date: row.isoDate,
@@ -539,6 +617,7 @@ export class HouseholdStore {
         description: row.rawDescription,
         amount: roundCents(row.amount),
         category: row.category,
+        cardLast4,
         loggedBy: effectiveMember,
         loggedByEmail: this.syncStatus?.authUser?.email || null,
         source: "csv_import",
@@ -571,6 +650,10 @@ export class HouseholdStore {
         }
       }
     });
+
+    if (this._ensureKnownPncCards(seenCards)) {
+      ops.push({ kind: "profileFields" });
+    }
 
     this.data.transactions = [...created, ...this.data.transactions];
     await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });

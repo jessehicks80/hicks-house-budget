@@ -7,7 +7,7 @@
  * - Matches recurring bills for optional auto-reconciliation & blocks side-hustle scope
  */
 
-import { containsExcludedBusinessKeyword } from "./seed-data.js";
+import { containsExcludedBusinessKeyword, normalizeCardLast4 } from "./seed-data.js";
 import { roundCents, daysInMonth, findMatchingObligationForTransaction } from "./scheduler.js";
 
 const KEYWORD_RULES = [
@@ -122,6 +122,8 @@ export function detectCsvColumns(headerRow = []) {
   const debitCol = findCol([/^debits?$/, /^debit\s*amount$/, /^withdrawals?$/, /^outflows?$/, /^charges?$/], -1);
   const creditCol = findCol([/^credits?$/, /^credit\s*amount$/, /^deposits?$/, /^inflows?$/], -1);
   const balanceCol = findCol([/^balance$/, /^running\s*bal/, /^available\s*bal/, /\bbalance\b/], -1);
+  const cardCol = findCol([/^card\s*(number|no|#|last\s*4)?$/, /\bcard\s*(number|no|#|last)/, /\bcard\b/, /^account\s*(number|no|#)$/], -1);
+  const memoCol = findCol([/^memo$/, /\bmemo\b/, /\bnotes?\b/], -1);
 
   const isSplitMode = debitCol !== -1 && creditCol !== -1 && amountCol === -1;
 
@@ -133,8 +135,31 @@ export function detectCsvColumns(headerRow = []) {
     amountCol: amountCol !== -1 ? amountCol : (debitCol !== -1 ? debitCol : Math.min(2, headers.length - 1)),
     debitCol,
     creditCol,
-    balanceCol
+    balanceCol,
+    cardCol,
+    memoCol
   };
+}
+
+/**
+ * Extracts a 4-digit PNC card number from a dedicated CSV column or from Description / Memo text
+ * (e.g. "CARD 1234", "XXXX1234", "****-1234", "DEBIT CARD #1234", "ENDING IN 1234").
+ */
+export function extractCardLast4(rawCardCell = "", rawDescription = "", rawMemo = "") {
+  const fromCell = normalizeCardLast4(rawCardCell);
+  if (fromCell) return fromCell;
+
+  const combined = `${String(rawDescription || "")} ${String(rawMemo || "")}`;
+  const patterns = [
+    /(?:CARD|CRD|DEBIT\s*CARD|CREDIT\s*CARD|VISA|MASTERCARD|MC)\s*(?:#|NO\.?|ENDING\s*IN)?\s*[X*•-]*(\d{4})\b/i,
+    /\b[X*•]{4,}[-\s]?(\d{4})\b/i,
+    /\bENDING\s*(?:IN\s*)?(\d{4})\b/i
+  ];
+  for (const re of patterns) {
+    const m = combined.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return null;
 }
 
 export function normalizeDateToIso(rawDate) {
@@ -443,6 +468,12 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
 
     const shouldSelect = !isDepositOrCredit && !catInfo.isExcludedBusiness && !isExactDup;
 
+    const rawCardCell =
+      mapping.cardCol !== undefined && mapping.cardCol !== -1 ? cols[mapping.cardCol] : "";
+    const rawMemoCell =
+      mapping.memoCol !== undefined && mapping.memoCol !== -1 ? cols[mapping.memoCol] : "";
+    const cardLast4 = extractCardLast4(rawCardCell, rawDescription, rawMemoCell);
+
     parsedRows.push({
       rowIndex: idx + 1,
       isoDate,
@@ -450,6 +481,7 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
       cleanMerchant: catInfo.cleanMerchant,
       amount,
       category: catInfo.category,
+      cardLast4,
       matchedRule: catInfo.matchedRule,
       matchedBillId: matchedOb ? matchedOb.id : null,
       isExcludedBusiness: catInfo.isExcludedBusiness,
@@ -461,13 +493,16 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     });
   });
 
+  const detectedCards = Array.from(new Set(parsedRows.map((r) => r.cardLast4).filter(Boolean))).sort();
+
   const stats = {
     total: parsedRows.length,
     ready: parsedRows.filter((r) => r.selected).length,
     duplicates: parsedRows.filter((r) => r.isDuplicate).length,
     excluded: parsedRows.filter((r) => r.isExcludedBusiness || r.isDepositOrCredit).length,
     detectedDepositsTotal,
-    detectedRefundsTotal
+    detectedRefundsTotal,
+    detectedCards
   };
 
   return { headers: detected.headers, mapping, rows: parsedRows, stats, detectedBalance };

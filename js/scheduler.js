@@ -3,6 +3,8 @@
  * Pure ES6 functions — deterministic and verified in Node (`node --test`) and Browser.
  */
 
+import { normalizeCardLast4, getCardDisplayLabel } from "./seed-data.js";
+
 export function roundCents(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n === 0) return 0;
@@ -588,16 +590,38 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     budgetCaps.reduce((sum, c) => sum + c.effectiveAmount, 0)
   );
 
-  // 4. Category spend & Variable vs Unlinked Fixed overage rollup (EP-2 fix)
+  // 4. Category spend & Variable vs Unlinked Fixed overage rollup (EP-2 fix) + PNC Card Spend Breakdown
   const spendByCategory = {};
+  const spendByCardMap = new Map();
+  const pncCards = Array.isArray(profile?.pncCards) ? profile.pncCards : [];
   let variableActualTotal = 0;
   let unlinkedFixedActuals = 0;
+  let totalTrackedSpend = 0;
   const capCategories = new Set(budgetCaps.map((c) => c.category));
 
   for (const tx of monthTransactions) {
     const amt = roundCents(tx.amount || 0);
     const cat = tx.category || "Groceries & Household";
     spendByCategory[cat] = roundCents((spendByCategory[cat] || 0) + amt);
+    totalTrackedSpend = roundCents(totalTrackedSpend + amt);
+
+    const cardLast4 = normalizeCardLast4(tx.cardLast4);
+    const cardKey = cardLast4 || "UNASSIGNED";
+    const cardMeta = cardLast4
+      ? pncCards.find((c) => normalizeCardLast4(c.last4) === cardLast4)
+      : null;
+    const prevCard = spendByCardMap.get(cardKey) || {
+      cardKey,
+      cardLast4,
+      label: getCardDisplayLabel(cardLast4, pncCards),
+      owner: cardMeta?.owner || (cardLast4 ? null : "Household"),
+      cardType: cardMeta?.cardType || null,
+      total: 0,
+      count: 0
+    };
+    prevCard.total = roundCents(prevCard.total + amt);
+    prevCard.count += 1;
+    spendByCardMap.set(cardKey, prevCard);
 
     const matchedOb = findMatchingObligationForTransaction(tx, obligations);
     if (capCategories.has(cat) && !matchedOb) {
@@ -606,6 +630,13 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
       unlinkedFixedActuals = roundCents(unlinkedFixedActuals + amt);
     }
   }
+
+  const spendByCard = Array.from(spendByCardMap.values())
+    .map((entry) => ({
+      ...entry,
+      pct: totalTrackedSpend > 0 ? roundCents((entry.total / totalTrackedSpend) * 100) : 0
+    }))
+    .sort((a, b) => b.total - a.total);
 
   // 5. Spendable Checking EOM vs Protected Savings Separation (EP-1 fix)
   const bankAccounts = Array.isArray(profile?.bankAccounts) ? profile.bankAccounts : [];
@@ -712,6 +743,8 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     netActualCashRemaining,
     capProgress,
     spendByCategory,
+    spendByCard,
+    totalTrackedSpend,
     monthTransactions,
     petStats: calculatePetConsumption(settings, obligations),
     mortgageStats: calculateMortgageProjection(profile?.mortgage, todayIso)

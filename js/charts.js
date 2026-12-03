@@ -9,6 +9,7 @@ import { computeMonthlySummary, shiftMonthKey, formatShortMonthLabel, roundCents
 
 let doughnutChart = null;
 let cashflowBarChart = null;
+let cardSpendChart = null;
 
 function getThemePalette() {
   const s = getComputedStyle(document.documentElement);
@@ -146,6 +147,39 @@ export function renderDashboardCharts(snapshot) {
         data: { labels, datasets },
         options: { height: 235 }
       });
+    }
+  }
+
+  const cardCanvas = document.getElementById("card-spend-chart");
+  if (cardCanvas) {
+    const cardRows = (summary.spendByCard || []).filter((c) => c.total > 0);
+    if (cardRows.length === 0) {
+      if (cardSpendChart) {
+        cardSpendChart.destroy();
+        cardSpendChart = null;
+      }
+    } else {
+      const labels = cardRows.map((c) => c.label);
+      const values = cardRows.map((c) => roundCents(c.total));
+      if (cardSpendChart && cardSpendChart.canvas === cardCanvas) {
+        cardSpendChart.data.labels = labels;
+        cardSpendChart.data.datasets[0].data = values;
+        cardSpendChart.data.datasets[0].backgroundColor = palette;
+        cardSpendChart.update();
+      } else {
+        if (cardSpendChart) cardSpendChart.destroy();
+        cardSpendChart = new ChartCtor(cardCanvas, {
+          type: "doughnut",
+          data: {
+            labels,
+            datasets: [{ data: values, backgroundColor: palette }]
+          },
+          options: {
+            height: 210,
+            plugins: { centerTitle: "BY PNC CARD" }
+          }
+        });
+      }
     }
   }
 }

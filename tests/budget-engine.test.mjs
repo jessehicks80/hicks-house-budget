@@ -200,3 +200,43 @@ test("Separated Spendable Checking EOM vs Protected Savings & Chronological CSV 
   assert.equal(parsed.detectedBalance.isoDate, "2026-11-24");
   assert.equal(parsed.stats.detectedDepositsTotal, 758.00);
 });
+
+test("PNC Card Number Extraction (Column + Description/Memo) & Spend Breakdown Rollup", () => {
+  const pncCsvWithCol = [
+    "Transaction Date,Description,Amount,Card Number",
+    "2026-11-10,KROGER #0912 GREENFIELD IN,-120.00,XXXX-XXXX-XXXX-1234",
+    "2026-11-12,MEIJER #238 CUMBERLAND IN,-80.00,****5678",
+    "2026-11-15,SPEEDWAY 06142 DEBIT CARD #1234,-45.50,"
+  ].join("\n");
+
+  const parsed = analyzeCsvStatement(pncCsvWithCol, []);
+  assert.equal(parsed.rows.length, 3);
+  assert.equal(parsed.rows[0].cardLast4, "1234");
+  assert.equal(parsed.rows[1].cardLast4, "5678");
+  assert.equal(parsed.rows[2].cardLast4, "1234");
+  assert.deepEqual(parsed.stats.detectedCards, ["1234", "5678"]);
+
+  const seed = createInitialHouseholdSeed();
+  seed.profile.pncCards = [
+    { id: "card-1234", last4: "1234", label: "Jesse Debit •1234", owner: "Jesse", cardType: "debit" },
+    { id: "card-5678", last4: "5678", label: "Laurie •5678", owner: "Laurie", cardType: "debit" }
+  ];
+  seed.transactions = [
+    { id: "t1", date: "2026-11-10", merchant: "Kroger", amount: 120.00, category: "Groceries & Household", cardLast4: "1234" },
+    { id: "t2", date: "2026-11-12", merchant: "Meijer", amount: 80.00, category: "Groceries & Household", cardLast4: "5678" },
+    { id: "t3", date: "2026-11-15", merchant: "Speedway", amount: 45.50, category: "2019 Nissan Rogue Fuel & Maint.", cardLast4: "1234" },
+    { id: "t4", date: "2026-11-18", merchant: "NineStar", amount: 54.50, category: "Housing & Utilities", cardLast4: null }
+  ];
+
+  const summary = computeMonthlySummary(seed, "2026-11", "2026-11-27");
+  assert.equal(summary.totalTrackedSpend, 300.00);
+  assert.equal(summary.spendByCard.length, 3);
+  assert.equal(summary.spendByCard[0].label, "Jesse Debit •1234");
+  assert.equal(summary.spendByCard[0].total, 165.50);
+  assert.equal(summary.spendByCard[0].count, 2);
+  assert.equal(summary.spendByCard[1].label, "Laurie •5678");
+  assert.equal(summary.spendByCard[1].total, 80.00);
+  assert.equal(summary.spendByCard[2].cardKey, "UNASSIGNED");
+  assert.equal(summary.spendByCard[2].total, 54.50);
+});
+

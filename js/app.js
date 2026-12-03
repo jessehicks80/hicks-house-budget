@@ -3,7 +3,7 @@
  */
 
 import { icon } from "../vendor/icons.js";
-import { BUDGET_CATEGORIES, QUICK_ADD_MERCHANT_PRESETS } from "./seed-data.js";
+import { BUDGET_CATEGORIES, QUICK_ADD_MERCHANT_PRESETS, normalizeCardLast4, getCardDisplayLabel } from "./seed-data.js";
 import {
   shiftMonthKey,
   parseMonthKey,
@@ -35,6 +35,7 @@ let lastModalTriggerEl = null;
 let ledgerScopeMode = "MONTH"; // 'MONTH' | 'ALL'
 let ledgerCategoryFilter = "ALL";
 let ledgerMemberFilter = "ALL";
+let ledgerCardFilter = "ALL";
 let ledgerSearchQuery = "";
 
 function usd(val) {
@@ -609,6 +610,54 @@ function renderDashboardView(snapshot) {
         </div>
       </div>
     </div>
+
+    <!-- Spend by PNC Card Breakdown -->
+    <div class="card" style="margin-top:18px">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${icon("creditCard", 19)} Spend by PNC Card</h2>
+          <p class="card-subtitle">${escapeHtml(summary.monthLabel)} • ${usd(summary.totalTrackedSpend || 0)} across ${(summary.monthTransactions || []).length} tracked transactions</p>
+        </div>
+        <button type="button" class="btn btn-sm tap-target" id="btn-manage-pnc-cards">
+          ${icon("edit", 14)} <span>Manage PNC Cards</span>
+        </button>
+      </div>
+
+      ${
+        !summary.spendByCard || summary.spendByCard.length === 0
+          ? `<div style="padding:18px 12px;text-align:center;color:var(--text-secondary);font-size:0.86rem">
+              No tracked transactions in ${escapeHtml(summary.monthLabel)} yet. Import a PNC CSV statement or tag a Quick-Add receipt with a PNC card to see your per-card breakdown.
+            </div>`
+          : `<div class="dashboard-grid-2" style="align-items:center">
+              <div>
+                <canvas id="card-spend-chart" data-height="210"></canvas>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                ${summary.spendByCard
+                  .map(
+                    (c) => `
+                  <button type="button" class="btn-card-row" data-filter-card="${escapeHtml(c.cardKey)}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:12px;padding:10px 12px;cursor:pointer;color:var(--text-primary)">
+                    <div style="min-width:0">
+                      <div style="font-weight:700;font-size:0.9rem;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                        <span>${escapeHtml(c.label)}</span>
+                        ${c.cardLast4 ? `<span class="pill pill-neutral mono-num">•••• ${escapeHtml(c.cardLast4)}</span>` : ""}
+                        ${c.owner ? `<span class="pill pill-neutral">${escapeHtml(c.owner)}</span>` : ""}
+                      </div>
+                      <div style="font-size:0.75rem;color:var(--text-secondary);margin-top:2px">
+                        ${c.count} transaction${c.count === 1 ? "" : "s"} • ${c.pct}% of month spend
+                      </div>
+                    </div>
+                    <div class="mono-num" style="font-weight:800;font-size:1rem;color:var(--accent-primary);white-space:nowrap">
+                      ${usd(c.total)}
+                    </div>
+                  </button>
+                `
+                  )
+                  .join("")}
+              </div>
+            </div>`
+      }
+    </div>
   `;
 
   // Smooth slider drag: update readout in-place on `input`, commit store only on `change` (UX-2 fix!)
@@ -678,6 +727,18 @@ function renderDashboardView(snapshot) {
 
   container.querySelectorAll("[data-goto-tab]").forEach((btn) => {
     btn.addEventListener("click", () => store.setActiveTab(btn.getAttribute("data-goto-tab")));
+  });
+
+  container.querySelector("#btn-manage-pnc-cards")?.addEventListener("click", (e) => {
+    openPncCardsModal(e.currentTarget);
+  });
+
+  container.querySelectorAll("[data-filter-card]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ledgerCardFilter = btn.getAttribute("data-filter-card") || "ALL";
+      ledgerScopeMode = "MONTH";
+      store.setActiveTab("transactions");
+    });
   });
 }
 
@@ -967,15 +1028,30 @@ function renderBillCardHtml(item, settings) {
 function renderTransactionsView(snapshot) {
   const container = document.getElementById("view-transactions");
   const allTx = snapshot.data.transactions || [];
+  const pncCards = snapshot.data.profile?.pncCards || [];
   const qLower = ledgerSearchQuery.trim().toLowerCase();
+
+  // Collect all known card last4s from saved cards + existing transactions
+  const knownCardSet = new Set(pncCards.map((c) => normalizeCardLast4(c.last4)).filter(Boolean));
+  allTx.forEach((tx) => {
+    const c = normalizeCardLast4(tx.cardLast4);
+    if (c) knownCardSet.add(c);
+  });
+  const sortedCards = Array.from(knownCardSet).sort();
 
   const filtered = allTx
     .filter((tx) => {
       if (ledgerScopeMode === "MONTH" && !String(tx.date || "").startsWith(snapshot.selectedMonth)) return false;
       if (ledgerCategoryFilter !== "ALL" && tx.category !== ledgerCategoryFilter) return false;
       if (ledgerMemberFilter !== "ALL" && tx.loggedBy !== ledgerMemberFilter) return false;
+      if (ledgerCardFilter !== "ALL") {
+        const txCard = normalizeCardLast4(tx.cardLast4);
+        if (ledgerCardFilter === "UNASSIGNED" && txCard) return false;
+        if (ledgerCardFilter !== "UNASSIGNED" && txCard !== ledgerCardFilter) return false;
+      }
       if (qLower) {
-        const hay = `${tx.merchant || ""} ${tx.description || ""} ${tx.notes || ""} ${tx.category || ""}`.toLowerCase();
+        const cardLabel = getCardDisplayLabel(tx.cardLast4, pncCards);
+        const hay = `${tx.merchant || ""} ${tx.description || ""} ${tx.notes || ""} ${tx.category || ""} ${cardLabel}`.toLowerCase();
         if (!hay.includes(qLower)) return false;
       }
       return true;
@@ -1003,6 +1079,18 @@ function renderTransactionsView(snapshot) {
             <option value="Jesse" ${ledgerMemberFilter === "Jesse" ? "selected" : ""}>Jesse</option>
             <option value="Laurie" ${ledgerMemberFilter === "Laurie" ? "selected" : ""}>Laurie</option>
           </select>
+          <select id="filter-ledger-card" class="form-select" style="width:auto" aria-label="Filter PNC Card">
+            <option value="ALL" ${ledgerCardFilter === "ALL" ? "selected" : ""}>All PNC Cards</option>
+            ${sortedCards
+              .map(
+                (last4) =>
+                  `<option value="${escapeHtml(last4)}" ${ledgerCardFilter === last4 ? "selected" : ""}>${escapeHtml(
+                    getCardDisplayLabel(last4, pncCards)
+                  )}</option>`
+              )
+              .join("")}
+            <option value="UNASSIGNED" ${ledgerCardFilter === "UNASSIGNED" ? "selected" : ""}>Unassigned / ACH</option>
+          </select>
           <select id="filter-ledger-category" class="form-select" style="width:auto" aria-label="Filter Category">
             <option value="ALL">All Categories</option>
             ${BUDGET_CATEGORIES.map(
@@ -1020,6 +1108,7 @@ function renderTransactionsView(snapshot) {
               <th>Date</th>
               <th>Merchant / Description</th>
               <th>Category</th>
+              <th>PNC Card</th>
               <th>Logged By</th>
               <th>Amount</th>
               <th>Actions</th>
@@ -1028,12 +1117,14 @@ function renderTransactionsView(snapshot) {
           <tbody>
             ${
               filtered.length === 0
-                ? `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-secondary)">No transactions in ${
+                ? `<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--text-secondary)">No transactions in ${
                     ledgerScopeMode === "MONTH" ? snapshot.summary.monthLabel : "this filter"
                   }. Use Quick-Add, CSV Importer, or click 'Show All'!</td></tr>`
                 : filtered
                     .map(
-                      (tx) => `
+                      (tx) => {
+                        const txCard = normalizeCardLast4(tx.cardLast4);
+                        return `
                   <tr>
                     <td class="mono-num">${escapeHtml(tx.date)}</td>
                     <td>
@@ -1041,6 +1132,11 @@ function renderTransactionsView(snapshot) {
                       ${tx.notes ? `<div style="font-size:0.74rem;color:var(--text-secondary)">${escapeHtml(tx.notes)}</div>` : ""}
                     </td>
                     <td><span class="pill pill-neutral">${escapeHtml(tx.category)}</span></td>
+                    <td>${
+                      txCard
+                        ? `<span class="pill pill-neutral mono-num">${escapeHtml(getCardDisplayLabel(txCard, pncCards))}</span>`
+                        : `<span style="color:var(--text-secondary);font-size:0.78rem">—</span>`
+                    }</td>
                     <td>${escapeHtml(tx.loggedBy || "Jesse")}</td>
                     <td class="mono-num" style="font-weight:700">${usd(tx.amount)}</td>
                     <td style="white-space:nowrap">
@@ -1052,7 +1148,8 @@ function renderTransactionsView(snapshot) {
                       </button>
                     </td>
                   </tr>
-                `
+                `;
+                      }
                     )
                     .join("")
             }
@@ -1072,6 +1169,10 @@ function renderTransactionsView(snapshot) {
   });
   container.querySelector("#filter-ledger-member")?.addEventListener("change", (e) => {
     ledgerMemberFilter = e.target.value;
+    renderTransactionsView(store.getSnapshot());
+  });
+  container.querySelector("#filter-ledger-card")?.addEventListener("change", (e) => {
+    ledgerCardFilter = e.target.value;
     renderTransactionsView(store.getSnapshot());
   });
   container.querySelector("#filter-ledger-category")?.addEventListener("change", (e) => {
@@ -1132,7 +1233,7 @@ function renderCsvImporterView(snapshot) {
         </label>
       </div>
 
-      ${csvPreviewState ? renderCsvPreviewTableHtml(csvPreviewState) : ""}
+      ${csvPreviewState ? renderCsvPreviewTableHtml(csvPreviewState, snapshot.data.profile?.pncCards || []) : ""}
     </div>
   `;
 
@@ -1143,6 +1244,7 @@ function renderCsvImporterView(snapshot) {
     const parsed = analyzeCsvStatement(csvText, snapshot.data.transactions, null, snapshot.data.obligations);
     parsed.rawText = csvText;
     parsed.loggedBy = store.getDefaultMember();
+    parsed.defaultCardLast4 = "";
     parsed.applyDetectedBalance = Boolean(parsed.detectedBalance);
     csvPreviewState = parsed;
     renderCsvImporterView(store.getSnapshot());
@@ -1188,6 +1290,7 @@ function renderCsvImporterView(snapshot) {
         dateCol: Number(container.querySelector('[data-col-map="dateCol"]').value),
         descCol: Number(container.querySelector('[data-col-map="descCol"]').value),
         balanceCol: Number(container.querySelector('[data-col-map="balanceCol"]').value),
+        cardCol: Number(container.querySelector('[data-col-map="cardCol"]')?.value ?? -1),
         ...(modeVal === "split"
           ? {
               debitCol: Number(container.querySelector('[data-col-map="debitCol"]').value),
@@ -1198,11 +1301,13 @@ function renderCsvImporterView(snapshot) {
             })
       };
       const prevLoggedBy = csvPreviewState.loggedBy;
+      const prevDefaultCard = csvPreviewState.defaultCardLast4;
       const prevApplyBal = csvPreviewState.applyDetectedBalance;
       const raw = csvPreviewState.rawText;
       csvPreviewState = analyzeCsvStatement(raw, snapshot.data.transactions, nextOverrides, snapshot.data.obligations);
       csvPreviewState.rawText = raw;
       csvPreviewState.loggedBy = prevLoggedBy;
+      csvPreviewState.defaultCardLast4 = prevDefaultCard;
       csvPreviewState.applyDetectedBalance = prevApplyBal && Boolean(csvPreviewState.detectedBalance);
       renderCsvImporterView(store.getSnapshot());
     };
@@ -1258,8 +1363,21 @@ function renderCsvImporterView(snapshot) {
       });
     });
 
+    container.querySelectorAll("[data-csv-card]").forEach((inp) => {
+      inp.addEventListener("change", (e) => {
+        const idx = Number(inp.getAttribute("data-csv-card"));
+        const norm = normalizeCardLast4(e.target.value);
+        csvPreviewState.rows[idx].cardLast4 = norm;
+        e.target.value = norm || "";
+      });
+    });
+
     container.querySelector("#csv-import-member")?.addEventListener("change", (e) => {
       csvPreviewState.loggedBy = e.target.value;
+    });
+
+    container.querySelector("#csv-import-card")?.addEventListener("input", (e) => {
+      csvPreviewState.defaultCardLast4 = normalizeCardLast4(e.target.value) || "";
     });
 
     container.querySelector("#csv-apply-detected-balance")?.addEventListener("change", (e) => {
@@ -1276,7 +1394,11 @@ function renderCsvImporterView(snapshot) {
       if (csvPreviewState.applyDetectedBalance && csvPreviewState.detectedBalance) {
         await store.setCheckingBalance(csvPreviewState.detectedBalance.amount, csvPreviewState.detectedBalance.isoDate);
       }
-      const count = await store.batchImportTransactions(selectedRows, csvPreviewState.loggedBy || store.getDefaultMember());
+      const count = await store.batchImportTransactions(
+        selectedRows,
+        csvPreviewState.loggedBy || store.getDefaultMember(),
+        csvPreviewState.defaultCardLast4 || null
+      );
       csvPreviewState = null;
       showToast(`Imported ${count} household transactions & reconciled matched bills!`);
       store.setActiveTab("dashboard");
@@ -1284,14 +1406,18 @@ function renderCsvImporterView(snapshot) {
   }
 }
 
-function renderCsvPreviewTableHtml(preview) {
+function renderCsvPreviewTableHtml(preview, pncCards = []) {
   const { headers, mapping, rows, stats, detectedBalance } = preview;
   const headerOptions = (selectedIdx, includeNone = false) =>
     (includeNone ? `<option value="-1" ${selectedIdx === -1 ? "selected" : ""}>(None)</option>` : "") +
     headers.map((h, i) => `<option value="${i}" ${i === selectedIdx ? "selected" : ""}>${escapeHtml(h || `Column ${i + 1}`)}</option>`).join("");
+  const datalistOptions = pncCards
+    .map((c) => `<option value="${escapeHtml(c.last4)}">${escapeHtml(c.label)}</option>`)
+    .join("");
 
   return `
     <div style="margin-top:20px">
+      <datalist id="pnc-cards-datalist">${datalistOptions}</datalist>
       ${
         detectedBalance
           ? `
@@ -1323,9 +1449,26 @@ function renderCsvPreviewTableHtml(preview) {
           <span class="pill pill-ok" id="csv-ready-pill">${stats.ready} Ready to Import</span>
           <span class="pill pill-warn">${stats.duplicates} Duplicates Skipped</span>
           <span class="pill pill-alert">${stats.excluded} Business/Credits Excluded</span>
+          ${
+            stats.detectedCards?.length
+              ? `<span class="pill pill-neutral mono-num">Cards: ${stats.detectedCards.map((c) => `•••• ${escapeHtml(c)}`).join(", ")}</span>`
+              : ""
+          }
         </div>
 
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <input
+            type="text"
+            id="csv-import-card"
+            list="pnc-cards-datalist"
+            maxlength="4"
+            class="form-input mono-num"
+            style="width:145px"
+            placeholder="Default Card Last 4"
+            value="${escapeHtml(preview.defaultCardLast4 || "")}"
+            aria-label="Default PNC Card Last 4 Digits"
+            title="Fallback 4-digit PNC card if not detected per row"
+          />
           <select id="csv-import-member" class="form-select" style="width:auto" aria-label="Tag Imported Transactions By Member">
             <option value="Jesse" ${preview.loggedBy === "Jesse" ? "selected" : ""}>Tag: Jesse</option>
             <option value="Laurie" ${preview.loggedBy === "Laurie" ? "selected" : ""}>Tag: Laurie</option>
@@ -1384,6 +1527,10 @@ function renderCsvPreviewTableHtml(preview) {
           <label style="font-size:0.74rem;color:var(--text-secondary)">Balance Col (Optional)</label>
           <select class="form-select" data-col-map="balanceCol">${headerOptions(mapping.balanceCol ?? -1, true)}</select>
         </div>
+        <div>
+          <label style="font-size:0.74rem;color:var(--text-secondary)">Card Col (Auto Desc/Memo)</label>
+          <select class="form-select" data-col-map="cardCol">${headerOptions(mapping.cardCol ?? -1, true)}</select>
+        </div>
       </div>
 
       <div class="data-table-wrap">
@@ -1394,6 +1541,7 @@ function renderCsvPreviewTableHtml(preview) {
               <th>Date</th>
               <th>Statement Description → Clean Merchant</th>
               <th>Auto-Category</th>
+              <th>PNC Card</th>
               <th>Amount</th>
               <th>Status</th>
             </tr>
@@ -1424,6 +1572,19 @@ function renderCsvPreviewTableHtml(preview) {
                       (c) => `<option value="${escapeHtml(c)}" ${r.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`
                     ).join("")}
                   </select>
+                </td>
+                <td>
+                  <input
+                    type="text"
+                    list="pnc-cards-datalist"
+                    maxlength="4"
+                    class="form-input mono-num"
+                    style="width:82px"
+                    data-csv-card="${idx}"
+                    value="${escapeHtml(r.cardLast4 || "")}"
+                    placeholder="${escapeHtml(preview.defaultCardLast4 || "Auto")}"
+                    aria-label="PNC Card Last 4 for Row ${idx + 1}"
+                  />
                 </td>
                 <td class="mono-num" style="font-weight:700">${usd(r.amount)}</td>
                 <td>
@@ -1487,9 +1648,14 @@ function openQuickAddModal(triggerEl = null) {
   let amountStr = "";
   let selectedMember = store.getDefaultMember();
   const signedInUser = store.syncStatus?.authUser;
+  const pncCards = store.data.profile?.pncCards || [];
+  const cardDatalist = pncCards
+    .map((c) => `<option value="${escapeHtml(c.last4)}">${escapeHtml(c.label)}</option>`)
+    .join("");
 
   showModalHtml(
     `
+    <datalist id="qa-pnc-cards-list">${cardDatalist}</datalist>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3 style="margin:0;font-size:1.1rem">${icon("plus", 18)} Quick-Add Household Expense</h3>
       <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
@@ -1531,11 +1697,17 @@ function openQuickAddModal(triggerEl = null) {
       </div>
     </div>
 
-    <div class="form-field">
-      <label for="qa-category">Budget Category</label>
-      <select id="qa-category" class="form-select">
-        ${BUDGET_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}
-      </select>
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label for="qa-category">Budget Category</label>
+        <select id="qa-category" class="form-select">
+          ${BUDGET_CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="qa-card">PNC Card (Last 4, Optional)</label>
+        <input type="text" id="qa-card" list="qa-pnc-cards-list" maxlength="4" class="form-input mono-num" placeholder="e.g. 1234" />
+      </div>
     </div>
 
     <div class="form-field">
@@ -1613,6 +1785,7 @@ function openQuickAddModal(triggerEl = null) {
       amount: val,
       merchant: merchInput.value || catSelect.value,
       category: catSelect.value,
+      cardLast4: root.querySelector("#qa-card").value,
       date: root.querySelector("#qa-date").value || store.todayIso,
       loggedBy: selectedMember,
       notes: root.querySelector("#qa-notes").value
@@ -1630,9 +1803,14 @@ function openQuickAddModal(triggerEl = null) {
 function openEditTransactionModal(txId, triggerEl = null) {
   const tx = store.data.transactions.find((t) => t.id === txId);
   if (!tx) return;
+  const pncCards = store.data.profile?.pncCards || [];
+  const cardDatalist = pncCards
+    .map((c) => `<option value="${escapeHtml(c.last4)}">${escapeHtml(c.label)}</option>`)
+    .join("");
 
   showModalHtml(
     `
+    <datalist id="etx-pnc-cards-list">${cardDatalist}</datalist>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3 style="margin:0;font-size:1.06rem">${icon("edit", 18)} Edit Household Transaction</h3>
       <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
@@ -1660,13 +1838,19 @@ function openEditTransactionModal(txId, triggerEl = null) {
       </div>
     </div>
 
-    <div class="form-field">
-      <label for="etx-category">Category</label>
-      <select id="etx-category" class="form-select">
-        ${BUDGET_CATEGORIES.map(
-          (c) => `<option value="${escapeHtml(c)}" ${tx.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`
-        ).join("")}
-      </select>
+    <div class="form-grid-2">
+      <div class="form-field">
+        <label for="etx-category">Category</label>
+        <select id="etx-category" class="form-select">
+          ${BUDGET_CATEGORIES.map(
+            (c) => `<option value="${escapeHtml(c)}" ${tx.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`
+          ).join("")}
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="etx-card">PNC Card (Last 4)</label>
+        <input type="text" id="etx-card" list="etx-pnc-cards-list" maxlength="4" class="form-input mono-num" placeholder="e.g. 1234" value="${escapeHtml(tx.cardLast4 || "")}" />
+      </div>
     </div>
 
     <div class="form-field">
@@ -1694,11 +1878,101 @@ function openEditTransactionModal(txId, triggerEl = null) {
       date: root.querySelector("#etx-date").value,
       loggedBy: root.querySelector("#etx-member").value,
       category: root.querySelector("#etx-category").value,
+      cardLast4: root.querySelector("#etx-card").value,
       notes: root.querySelector("#etx-notes").value
     });
     closeModal();
     showToast("Transaction updated!");
   });
+}
+
+/* 1c. Manage PNC Cards & Friendly Labels Modal */
+function openPncCardsModal(triggerEl = null) {
+  let draftCards = (store.data.profile?.pncCards || []).map((c) => ({ ...c }));
+
+  const renderBody = () => {
+    const rowsHtml =
+      draftCards.length === 0
+        ? `<div style="padding:14px;text-align:center;color:var(--text-secondary);font-size:0.84rem;background:var(--bg-elevated);border-radius:10px;margin-bottom:12px">
+            No PNC cards saved yet. Add a card below (or import a PNC CSV and it will appear here automatically!).
+          </div>`
+        : `<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+            ${draftCards
+              .map(
+                (c, i) => `
+              <div style="display:grid;grid-template-columns:76px 1fr 100px 90px auto;gap:6px;align-items:center;background:var(--bg-elevated);padding:8px;border-radius:10px">
+                <input type="text" maxlength="4" class="form-input mono-num" data-card-idx="${i}" data-card-field="last4" value="${escapeHtml(c.last4)}" placeholder="1234" aria-label="Card Last 4" />
+                <input type="text" class="form-input" data-card-idx="${i}" data-card-field="label" value="${escapeHtml(c.label)}" placeholder="e.g. Jesse Debit •1234" aria-label="Friendly Label" />
+                <select class="form-select" data-card-idx="${i}" data-card-field="owner" aria-label="Card Owner">
+                  <option value="Jesse" ${c.owner === "Jesse" ? "selected" : ""}>Jesse</option>
+                  <option value="Laurie" ${c.owner === "Laurie" ? "selected" : ""}>Laurie</option>
+                  <option value="Shared" ${c.owner === "Shared" ? "selected" : ""}>Shared</option>
+                </select>
+                <select class="form-select" data-card-idx="${i}" data-card-field="cardType" aria-label="Card Type">
+                  <option value="debit" ${c.cardType === "debit" ? "selected" : ""}>Debit</option>
+                  <option value="credit" ${c.cardType === "credit" ? "selected" : ""}>Credit</option>
+                </select>
+                <button type="button" class="btn btn-sm tap-target" data-remove-card="${i}" title="Remove Card" aria-label="Remove Card">
+                  ${icon("trash", 14)}
+                </button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>`;
+
+    showModalHtml(
+      `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0;font-size:1.06rem">${icon("creditCard", 18)} Manage PNC Cards &amp; Labels</h3>
+        <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
+      </div>
+      <p style="margin:0 0 12px;font-size:0.82rem;color:var(--text-secondary)">
+        Give each 4-digit PNC card number a friendly label (e.g., <strong>Jesse Debit •1234</strong> or <strong>Laurie •5678</strong>). All matching transactions update automatically.
+      </p>
+
+      ${rowsHtml}
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn tap-target" id="btn-add-pnc-card">${icon("plus", 15)} Add PNC Card</button>
+        <button type="button" class="btn btn-primary tap-target" id="btn-save-pnc-cards" style="flex:1">${icon("check", 16)} Save Card Labels</button>
+      </div>
+    `,
+      triggerEl
+    );
+
+    const root = document.getElementById("modal-root");
+    root.querySelectorAll("[data-card-idx]").forEach((el) => {
+      el.addEventListener("input", (e) => {
+        const idx = Number(el.getAttribute("data-card-idx"));
+        const field = el.getAttribute("data-card-field");
+        draftCards[idx][field] = e.target.value;
+      });
+    });
+    root.querySelectorAll("[data-remove-card]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-remove-card"));
+        draftCards.splice(idx, 1);
+        renderBody();
+      });
+    });
+    root.querySelector("#btn-add-pnc-card")?.addEventListener("click", () => {
+      draftCards.push({ id: `card-${Date.now()}`, last4: "", label: "", owner: "Jesse", cardType: "debit" });
+      renderBody();
+    });
+    root.querySelector("#btn-save-pnc-cards")?.addEventListener("click", async () => {
+      const invalid = draftCards.find((c) => !normalizeCardLast4(c.last4));
+      if (invalid) {
+        showToast("Each PNC card needs a valid 4-digit number.");
+        return;
+      }
+      await store.updatePncCards(draftCards);
+      closeModal();
+      showToast("Saved PNC card labels!");
+    });
+  };
+
+  renderBody();
 }
 
 /* 2. CenterPoint Energy Email Statement Quick-Update Modal */

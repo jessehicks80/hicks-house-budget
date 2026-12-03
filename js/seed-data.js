@@ -116,6 +116,27 @@ export function createConfirmedIncomeStreams() {
   ];
 }
 
+export function normalizeCardLast4(raw) {
+  const str = String(raw || "").trim();
+  if (!str) return null;
+  const digitsOnly = str.replace(/\D/g, "");
+  if (digitsOnly.length === 4) return digitsOnly;
+  const tailMatch = str.match(/(\d{4})\s*$/);
+  return tailMatch ? tailMatch[1] : null;
+}
+
+export function getCardDisplayLabel(cardLast4, pncCards = []) {
+  const norm = normalizeCardLast4(cardLast4);
+  if (!norm) return "Unassigned / ACH";
+  const found = (Array.isArray(pncCards) ? pncCards : []).find(
+    (c) => normalizeCardLast4(c.last4) === norm
+  );
+  if (found && String(found.label || "").trim()) {
+    return String(found.label).trim();
+  }
+  return `PNC •••• ${norm}`;
+}
+
 export function createInitialHouseholdSeed() {
   return {
     profile: {
@@ -123,6 +144,7 @@ export function createInitialHouseholdSeed() {
       location: "Greenfield, IN",
       activeVehicle: ACTIVE_VEHICLE,
       bankAccounts: createDefaultBankAccounts(),
+      pncCards: [],
       incomeStreams: createConfirmedIncomeStreams(),
       mortgage: {
         lender: "Rate / Newrez",
