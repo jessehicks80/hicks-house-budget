@@ -315,6 +315,18 @@ function renderApp(snapshot) {
     rewardsPillEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px">${renderMemberAvatar(member, g, 20)}<span>🔥 ${g.streak}d • Lv ${lvl.level} • ${g.xpTotal} XP</span></span>`;
   }
 
+  const brandCrestEl = document.getElementById("brand-crest-icon");
+  if (brandCrestEl) {
+    const g = normalizeGamificationState(data.profile?.gamification);
+    const member = store.getDefaultMember();
+    const customUrl = g.avatarByMember?.[member];
+    if (customUrl && customUrl.startsWith("data:image/")) {
+      brandCrestEl.innerHTML = `<img src="${customUrl}" alt="${escapeHtml(member)}" style="width:100%;height:100%;object-fit:cover;display:block" />`;
+    } else {
+      brandCrestEl.innerHTML = icon("home", 22);
+    }
+  }
+
   const syncIconEl = document.getElementById("sync-status-icon");
   const syncLabelEl = document.getElementById("sync-status-label");
   if (syncStatus.mode === "firebase" && syncStatus.authUser) {

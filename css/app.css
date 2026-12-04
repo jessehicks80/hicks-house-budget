@@ -115,6 +115,7 @@ button:disabled,
   place-items: center;
   color: var(--accent-primary);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .brand-title {
