@@ -80,7 +80,12 @@ function upgradeHouseholdDataSchema(incoming) {
 
   incoming.obligations = (incoming.obligations || [])
     .filter((ob) => {
-      if (ob.id === "sub-pandora" || /\bpandora\b/i.test(String(ob.name || ""))) {
+      if (
+        ob.id === "sub-pandora" ||
+        /\bpandora\b/i.test(String(ob.name || "")) ||
+        ob.id === "sub-youtube-premium" ||
+        /\byoutube\s*premium\b/i.test(String(ob.name || ""))
+      ) {
         removedDuplicateBillIds.push(ob.id);
         return false;
       }

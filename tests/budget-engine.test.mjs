@@ -193,10 +193,10 @@ test("Separated Spendable Checking EOM vs Protected Savings & Chronological CSV 
   assert.equal(novSummary.checkingBalance, 3500.00);
   assert.equal(novSummary.savingsBalance, 1000.00);
   assert.equal(novSummary.totalBankBalance, 4500.00);
-  // Unpaid Fixed Bills = $873.62 + Unpaid Cash Sinking (CC Paydown $200.00) = $1,073.62
-  // Spendable Checking EOM = $3,500.00 - $1,073.62 = $2,426.38 (Savings $1,000 NOT commingled!)
-  assert.equal(novSummary.projectedCheckingEom, 2426.38);
-  assert.equal(novSummary.projectedEomBankBalance, 3426.38);
+  // Unpaid Fixed Bills = $850.63 + Unpaid Cash Sinking (CC Paydown $200.00) = $1,050.63
+  // Spendable Checking EOM = $3,500.00 - $1,050.63 = $2,449.37 (Savings $1,000 NOT commingled!)
+  assert.equal(novSummary.projectedCheckingEom, 2449.37);
+  assert.equal(novSummary.projectedEomBankBalance, 3449.37);
 
   // Chronological oldest->newest CSV with two same-day rows on 11-24 -> picks LAST closing balance ($4,800.00)
   const csvAscending = [

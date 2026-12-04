@@ -416,22 +416,6 @@ export function createInitialHouseholdSeed() {
 
       // ==================== SUBSCRIPTIONS (VERIFY AMOUNT) ====================
       {
-        id: "sub-youtube-premium",
-        name: "YouTube Premium Family",
-        group: "subscriptions",
-        kind: "fixed_bill",
-        category: "Subscriptions & Streaming",
-        amount: 22.99,
-        dueDay: 8,
-        cadence: "monthly",
-        autoPay: true,
-        autoPayLabel: "Auto-Pay",
-        matchKeywords: ["YOUTUBE PREMIUM", "GOOGLE *YOUTUBE", "YOUTUBEPREMIUM", "GOOGLEYOUTUBE"],
-        icon: "sparkles",
-        notes: "Family plan for Jesse, Laurie, Annabelle & Natalya",
-        needsVerify: true
-      },
-      {
         id: "sub-amazon-prime",
         name: "Amazon Prime",
         group: "subscriptions",
