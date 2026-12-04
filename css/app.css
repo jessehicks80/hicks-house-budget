@@ -292,6 +292,10 @@ button:disabled,
   padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
 }
 
+.mobile-bottom-nav.simple-nav {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 @media (min-width: 960px) {
   .mobile-bottom-nav {
     display: none;

@@ -155,6 +155,7 @@ function applyViewModeUi() {
   if (mBills) mBills.innerHTML = `${icon("calendar", 19)}<span>Bills</span>`;
   if (mTx) mTx.innerHTML = `${icon("receipt", 19)}<span>${isSimple ? "Spending" : "Ledger"}</span>`;
   if (mImp) mImp.classList.toggle("hidden", isSimple);
+  document.querySelector(".mobile-bottom-nav")?.classList.toggle("simple-nav", isSimple);
 
   if (isSimple && store.activeTab === "importer") {
     store.setActiveTab("dashboard");
@@ -586,6 +587,9 @@ function renderSimpleDashboardView(snapshot) {
           <button type="button" class="btn btn-primary tap-target" id="simple-btn-quick-add" style="min-height:48px;padding:0 18px;font-size:0.95rem">
             ${icon("plus", 18)} <span>Log a Purchase</span>
           </button>
+          <button type="button" class="btn btn-sage tap-target" id="simple-btn-sync-bank" style="min-height:48px">
+            ${icon("refreshCw", 17)} <span>Sync Bank</span>
+          </button>
           <button type="button" class="btn tap-target" data-goto-tab="bills" style="min-height:48px">
             ${icon("calendar", 17)} <span>See All Bills</span>
           </button>
@@ -594,12 +598,12 @@ function renderSimpleDashboardView(snapshot) {
     </div>
 
     <div class="dashboard-grid-2">
-      <!-- Groceries & Household Simple Budget -->
+      <!-- Spending Budgets (All Variable Caps) -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">${icon("shoppingBag", 18)} Groceries &amp; Household</h2>
-            <p class="card-subtitle">${usd(grocCap.spent)} spent of ${usd(grocCap.limit)} monthly budget</p>
+            <h2 class="card-title">${icon("shoppingBag", 18)} Monthly Spending Budgets</h2>
+            <p class="card-subtitle">${usd(grocCap.spent)} of ${usd(grocCap.limit)} Groceries &amp; Household</p>
           </div>
           <span class="pill ${grocCap.severity === "alert" ? "pill-alert" : grocCap.severity === "warn" ? "pill-warn" : "pill-ok"}">
             ${usd(grocLeft)} left
@@ -608,12 +612,19 @@ function renderSimpleDashboardView(snapshot) {
         <div class="progress-track" style="height:12px">
           <div class="progress-fill ${grocCap.severity}" style="width:${Math.min(100, grocCap.pct)}%"></div>
         </div>
-        <div style="margin-top:10px;font-size:0.84rem;color:var(--text-secondary)">
-          ${
-            grocCap.spent <= grocCap.limit
-              ? `You have <strong style="color:var(--text-primary)">${usd(grocLeft)}</strong> left for groceries and household items this month.`
-              : `Over budget by <strong style="color:var(--accent-alert)">${usd(grocCap.spent - grocCap.limit)}</strong> this month.`
-          }
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin-top:12px">
+          ${summary.capProgress
+            .filter((c) => c.id !== "cap-groceries")
+            .map((c) => {
+              const left = Math.max(0, c.limit - c.spent);
+              return `
+                <div style="background:var(--bg-elevated);padding:8px 10px;border-radius:10px;font-size:0.78rem">
+                  <div style="font-weight:700;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(c.name)}</div>
+                  <div style="color:var(--text-secondary);margin-top:2px">${usd(c.spent)} / ${usd(c.limit)} • <strong style="color:${c.severity === "alert" ? "var(--accent-alert)" : "var(--accent-ok)"}">${usd(left)} left</strong></div>
+                </div>
+              `;
+            })
+            .join("")}
         </div>
       </div>
 
@@ -709,13 +720,20 @@ function renderSimpleDashboardView(snapshot) {
   container.querySelector("#simple-btn-quick-add")?.addEventListener("click", (e) => {
     openQuickAddModal(e.currentTarget);
   });
+  container.querySelector("#simple-btn-sync-bank")?.addEventListener("click", (e) => {
+    openSimplefinModal(e.currentTarget);
+  });
   container.querySelectorAll("[data-goto-tab]").forEach((btn) => {
     btn.addEventListener("click", () => store.setActiveTab(btn.getAttribute("data-goto-tab")));
   });
   container.querySelectorAll("[data-mark-paid]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      store.toggleBillPaid(btn.getAttribute("data-mark-paid"), snapshot.selectedMonth);
-      showToast("Marked bill as paid!");
+      const bId = btn.getAttribute("data-mark-paid");
+      store.toggleBillPaid(bId, snapshot.selectedMonth);
+      showToast("Marked bill as paid!", "Undo", () => {
+        store.toggleBillPaid(bId, snapshot.selectedMonth);
+        showToast("Restored bill to unpaid");
+      });
     });
   });
 
@@ -2364,8 +2382,11 @@ function showModalHtml(innerHtml, triggerEl = null) {
   root.querySelector("#modal-dialog-panel")?.addEventListener("click", (e) => e.stopPropagation());
   root.querySelector("#modal-backdrop-close")?.addEventListener("click", closeModal);
   root.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", closeModal));
-  const firstInput = root.querySelector("input:not(.sr-only), select, textarea, button.btn-primary");
-  firstInput?.focus();
+  const isCoarse = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)")?.matches;
+  if (!isCoarse) {
+    const firstInput = root.querySelector("input:not(.sr-only), select, textarea, button.btn-primary");
+    firstInput?.focus();
+  }
 }
 
 /* 1. Quick-Add Mobile Drawer / Modal */
@@ -3263,6 +3284,7 @@ function openSimplefinModal(triggerEl = null) {
           <option value="7">Last 7 days</option>
           <option value="14" selected>Last 14 days</option>
           <option value="30">Last 30 days</option>
+          <option value="60">Last 60 days (Bill Audit)</option>
         </select>
       </div>
     </div>
@@ -3336,6 +3358,36 @@ function openSimplefinModal(triggerEl = null) {
       })
       .join("");
 
+    const recurringCandidates = sfMapped.parsedTransactions
+      .map((tx, idx) => ({ tx, idx }))
+      .filter((entry) => entry.tx.isRecurringCandidate);
+
+    const recurringHtml = recurringCandidates.length
+      ? `
+        <div style="margin:10px 0 12px;background:color-mix(in srgb, var(--accent-primary) 10%, var(--bg-elevated));border:1px solid var(--accent-primary);border-radius:10px;padding:10px 12px">
+          <div style="font-weight:700;color:var(--text-primary);margin-bottom:6px">
+            Possible Recurring Debits Found (${recurringCandidates.length})
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            ${recurringCandidates
+              .slice(0, 8)
+              .map(
+                ({ tx, idx }) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:0.8rem">
+                <div>
+                  <strong style="color:var(--text-primary)">${escapeHtml(tx.cleanMerchant)}</strong>
+                  <span style="color:var(--text-secondary)"> • ${usd(tx.amount)} • ${escapeHtml(tx.recurringReason || "Recurring")}</span>
+                </div>
+                <button type="button" class="btn btn-sm btn-sage tap-target" data-sf-track-bill="${idx}">+ Track as Bill</button>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        </div>
+      `
+      : "";
+
     resultsEl.innerHTML = `
       ${errBanner}
       <div style="margin-bottom:8px;font-weight:700;color:var(--text-primary)">Matched Bank Accounts (${sfMapped.matchedAccounts.length})</div>
@@ -3343,8 +3395,9 @@ function openSimplefinModal(triggerEl = null) {
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 12px">
         <span class="pill pill-ok">${sfMapped.parsedTransactions.length} New Expense Tx</span>
         <span class="pill pill-warn">${sfMapped.duplicateCount} Duplicates Skipped</span>
-        <span class="pill pill-neutral">${sfMapped.excludedCount} Credits/Business Excluded</span>
+        <span class="pill pill-neutral">${sfMapped.excludedCount} Transfers/Credits/Business Excluded</span>
       </div>
+      ${recurringHtml}
       <button type="button" class="btn btn-primary tap-target" id="sf-apply-btn" style="width:100%">
         ${icon("check", 18)} <span>Apply Live Balances &amp; Import ${sfMapped.parsedTransactions.length} Transactions</span>
       </button>
@@ -3358,11 +3411,36 @@ function openSimplefinModal(triggerEl = null) {
       });
     });
 
+    resultsEl.querySelectorAll("[data-sf-track-bill]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const idx = Number(btn.getAttribute("data-sf-track-bill"));
+        const tx = sfMapped.parsedTransactions[idx];
+        if (!tx) return;
+        const dueDay = Number(String(tx.isoDate || "").slice(8, 10)) || null;
+        const res = await store.addObligation({
+          name: tx.cleanMerchant,
+          amount: tx.amount,
+          dueDay,
+          kind: "fixed_bill",
+          group: tx.category === "Subscriptions & Streaming" ? "subscriptions" : "housing",
+          category: tx.category,
+          autoPay: true,
+          notes: `Added from SimpleFIN recurring debit (${tx.rawDescription.slice(0, 40)})`
+        });
+        if (res?.error) {
+          showToast(res.error);
+          return;
+        }
+        showToast(`Added "${res.obligation.name}" to Recurring Bills!`);
+        renderPreview();
+      });
+    });
+
     resultsEl.querySelector("#sf-apply-btn")?.addEventListener("click", async () => {
       let updatedAccts = 0;
       for (const a of sfMapped.matchedAccounts) {
         if (a.targetAccountId) {
-          await store.setBankAccountBalance(a.targetAccountId, a.balance, a.balanceIsoDate);
+          await store.setBankAccountBalance(a.targetAccountId, a.availableBalance, a.balanceIsoDate);
           updatedAccts++;
         }
       }

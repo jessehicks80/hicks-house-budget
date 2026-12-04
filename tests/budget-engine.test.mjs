@@ -374,6 +374,40 @@ test("SimpleFIN Bridge 3-Account Mapper (Checking, Savings, Growth + Dedupe + Sc
   assert.equal(pendingMapped.matchedAccounts[1].availableBalance, 1850.25);
 });
 
+test("Audit Fixes: Internal Transfers Excluded, Positive absAmt Rules, & Recurring Debit Detection", () => {
+  const seed = createInitialHouseholdSeed();
+  const payload = {
+    accounts: [
+      {
+        id: "sf-chk",
+        name: "Virtual Wallet Spend",
+        balance: "2000.00",
+        transactions: [
+          { id: "t-xfer", posted: 1795900000, amount: "-500.00", description: "ONLINE TRANSFER TO SAVINGS XXXXX1234" },
+          { id: "t-fiber", posted: 1795900000, amount: "-109.50", description: "NINESTAR CONNECT" },
+          { id: "t-sub", posted: 1795900000, amount: "-15.99", description: "RECURRING DEBIT NETFLIX.COM" }
+        ]
+      },
+      {
+        id: "sf-ign",
+        name: "Some Other Card",
+        balance: "100.00",
+        transactions: [
+          { id: "t-ign", posted: 1795900000, amount: "-25.00", description: "IGNORED TX" }
+        ]
+      }
+    ]
+  };
+
+  const mapped = mapSimplefinPayloadToHousehold(payload, [], seed.obligations, { "sf-ign": null });
+  assert.equal(mapped.excludedCount, 1); // Internal transfer excluded
+  assert.equal(mapped.parsedTransactions.length, 2); // Ignored account txs skipped
+  assert.equal(mapped.parsedTransactions[0].category, "Housing & Utilities");
+  assert.equal(mapped.parsedTransactions[1].isRecurringCandidate, true);
+  assert.equal(mapped.parsedTransactions[1].recurringReason, "Bank marked recurring / autopay");
+});
+
+
 
 
 

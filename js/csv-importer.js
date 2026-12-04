@@ -317,6 +317,37 @@ export function categorizeStatementDescription(description, amount = 0) {
   };
 }
 
+export function isInternalTransferDescription(rawDescription) {
+  const desc = String(rawDescription || "");
+  return /\b(ONLINE\s*(TRANSFER|XFER)|TRANSFER\s*(TO|FROM)\s*(SAV|SAVINGS|GROWTH|RESERVE|CHK|CHECKING|SPEND|INTERNAL)|SAVINGS\s*XFER|INTERNAL\s*TRANSFER|VIRTUAL\s*WALLET\s*TRANSFER|ACCT\s*TRANSFER)\b/i.test(
+    desc
+  );
+}
+
+export function detectRecurringDebitCandidate(rawDescription, amount, existingTransactions = [], currentMonthKey = "") {
+  const desc = String(rawDescription || "");
+  if (/\b(RECURRING|AUTOPAY|AUTO\s*PAY|AUTO-PAY|SUBSCRIPTION|MEMBERSHIP|MONTHLY\s*FEE|BILL\s*PAY)\b/i.test(desc)) {
+    return { isRecurringCandidate: true, recurringReason: "Bank marked recurring / autopay" };
+  }
+  const token = normalizeMerchantToken(desc);
+  if (token.length >= 4 && Array.isArray(existingTransactions) && existingTransactions.length > 0) {
+    const absAmt = Math.abs(Number(amount) || 0);
+    const priorMatch = existingTransactions.find((tx) => {
+      if (currentMonthKey && String(tx.date || "").slice(0, 7) === currentMonthKey) return false;
+      const txToken = normalizeMerchantToken(tx.merchant || tx.description || "");
+      if (!txToken || txToken.length < 4) return false;
+      const sameMerchant = txToken === token || txToken.includes(token) || token.includes(txToken);
+      if (!sameMerchant) return false;
+      const txAmt = Math.abs(Number(tx.amount) || 0);
+      return Math.abs(txAmt - absAmt) <= Math.max(15, absAmt * 0.35);
+    });
+    if (priorMatch) {
+      return { isRecurringCandidate: true, recurringReason: `Seen in ${String(priorMatch.date || "").slice(0, 7)}` };
+    }
+  }
+  return { isRecurringCandidate: false, recurringReason: null };
+}
+
 function classifyCreditRow(rawDescription) {
   const desc = String(rawDescription || "");
   if (/\b(TRANSFER\s*(FROM|TO)|ONLINE\s*XFER|SAVINGS\s*XFER|PAYMENT\s*-?\s*THANK\s*YOU|AUTOPAY\s*PYMT|CARDMEMBER\s*SERV)\b/i.test(desc)) {
@@ -467,7 +498,10 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     if (Number.isNaN(amount) || amount <= 0) return;
     amount = roundCents(amount);
 
-    if (/\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|CHILD\s*SUPP|ACH\s*CREDIT|MOBILE\s*DEPOSIT)\b/i.test(rawDescription)) {
+    if (
+      /\b(DIRECT\s*DEP|PAYROLL|PAYCHECK|CHILD\s*SUPP|ACH\s*CREDIT|MOBILE\s*DEPOSIT)\b/i.test(rawDescription) ||
+      isInternalTransferDescription(rawDescription)
+    ) {
       isDepositOrCredit = true;
     }
 
@@ -485,6 +519,11 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
     const matchedOb = !isDepositOrCredit && !catInfo.isExcludedBusiness
       ? findMatchingObligationForTransaction({ merchant: catInfo.cleanMerchant, description: rawDescription, amount }, obligations)
       : null;
+
+    const recurringInfo =
+      !isDepositOrCredit && !catInfo.isExcludedBusiness && !matchedOb
+        ? detectRecurringDebitCandidate(rawDescription, amount, existingTransactions, isoDate.slice(0, 7))
+        : { isRecurringCandidate: false, recurringReason: null };
 
     const fpRaw = buildTransactionFingerprint(isoDate, amount, rawDescription);
     const fpClean = buildTransactionFingerprint(isoDate, amount, catInfo.cleanMerchant);
@@ -512,10 +551,13 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
       rawDescription,
       cleanMerchant: catInfo.cleanMerchant,
       amount,
-      category: catInfo.category,
+      category: matchedOb ? matchedOb.category : catInfo.category,
       cardLast4,
       matchedRule: catInfo.matchedRule,
       matchedBillId: matchedOb ? matchedOb.id : null,
+      matchedBillName: matchedOb ? matchedOb.name : null,
+      isRecurringCandidate: recurringInfo.isRecurringCandidate,
+      recurringReason: recurringInfo.recurringReason,
       isExcludedBusiness: catInfo.isExcludedBusiness,
       isDepositOrCredit,
       creditKind,

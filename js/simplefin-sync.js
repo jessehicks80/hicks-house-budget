@@ -8,9 +8,11 @@ import { containsExcludedBusinessKeyword } from "./seed-data.js";
 import {
   buildTransactionFingerprint,
   categorizeStatementDescription,
-  extractCardLast4
+  extractCardLast4,
+  isInternalTransferDescription,
+  detectRecurringDebitCandidate
 } from "./csv-importer.js";
-import { roundCents } from "./scheduler.js";
+import { roundCents, findMatchingObligationForTransaction } from "./scheduler.js";
 
 function epochSecondsToIsoDate(sec) {
   const num = Number(sec);
@@ -47,6 +49,11 @@ export function mapSimplefinPayloadToHousehold(
   );
   const existingSfIds = new Set(
     (existingTransactions || []).map((tx) => tx.simplefinTxId).filter(Boolean)
+  );
+  const existingBillMonthSet = new Set(
+    (existingTransactions || [])
+      .filter((tx) => tx.linkedBillId && tx.date)
+      .map((tx) => `${String(tx.date).slice(0, 7)}|${tx.linkedBillId}`)
   );
 
   const matchedAccounts = [];
@@ -95,8 +102,12 @@ export function mapSimplefinPayloadToHousehold(
       txCount: txs.length
     });
 
+    if (targetAccountId === null) {
+      return; // User explicitly chose (Ignore) for this account
+    }
+
     txs.forEach((t) => {
-      if (t.pending) return; // Skip pending holds until posted
+      if (t.pending) return; // Skip pending holds until posted (already reflected in availableBalance)
       const rawAmt = parseFloat(t.amount);
       if (!Number.isFinite(rawAmt) || rawAmt === 0) return;
 
@@ -108,49 +119,64 @@ export function mapSimplefinPayloadToHousehold(
       const rawDesc = String(t.description || t.payee || "").trim();
       if (!rawDesc) return;
 
+      if (isInternalTransferDescription(rawDesc)) {
+        excludedCount++;
+        return;
+      }
+
       const bizKeyword = containsExcludedBusinessKeyword(rawDesc);
       if (bizKeyword) {
         excludedCount++;
         return;
       }
 
-      const sfTxId = t.id ? `sf-${acct.id || "acct"}-${t.id}` : null;
-      const fingerprint = buildTransactionFingerprint(isoDate, absAmt, rawDesc);
-      if ((sfTxId && existingSfIds.has(sfTxId)) || existingFingerprints.has(fingerprint)) {
-        duplicateCount++;
-        return;
-      }
-
-      const catResult = categorizeStatementDescription(rawDesc, -absAmt);
+      const catResult = categorizeStatementDescription(rawDesc, absAmt);
       if (catResult.isDepositOrCredit || catResult.isExcludedBusiness) {
         excludedCount++;
         return;
       }
 
-      const cardLast4 = extractCardLast4("", rawDesc, t.memo || "");
-      let matchedBillId = null;
-      const descLower = rawDesc.toLowerCase();
-      for (const ob of obligations || []) {
-        if (ob.kind === "budget_cap") continue;
-        const keywords = Array.isArray(ob.matchKeywords) ? ob.matchKeywords : [];
-        if (keywords.some((kw) => kw && descLower.includes(String(kw).toLowerCase()))) {
-          matchedBillId = ob.id;
-          break;
-        }
+      const matchedOb = findMatchingObligationForTransaction(
+        { merchant: catResult.cleanMerchant, description: rawDesc, amount: absAmt },
+        obligations
+      );
+
+      const sfTxId = t.id ? `sf-${acct.id || "acct"}-${t.id}` : null;
+      const fpRaw = buildTransactionFingerprint(isoDate, absAmt, rawDesc);
+      const fpClean = buildTransactionFingerprint(isoDate, absAmt, catResult.cleanMerchant);
+      const billMonthKey = matchedOb ? `${isoDate.slice(0, 7)}|${matchedOb.id}` : null;
+
+      if (
+        (sfTxId && existingSfIds.has(sfTxId)) ||
+        existingFingerprints.has(fpRaw) ||
+        existingFingerprints.has(fpClean) ||
+        (billMonthKey && existingBillMonthSet.has(billMonthKey))
+      ) {
+        duplicateCount++;
+        return;
       }
+
+      const recurringInfo = !matchedOb
+        ? detectRecurringDebitCandidate(rawDesc, absAmt, existingTransactions, isoDate.slice(0, 7))
+        : { isRecurringCandidate: false, recurringReason: null };
+
+      const cardLast4 = extractCardLast4("", rawDesc, t.memo || "");
 
       parsedTransactions.push({
         isoDate,
         rawDescription: rawDesc,
         cleanMerchant: catResult.cleanMerchant,
         amount: absAmt,
-        category: catResult.category,
+        category: matchedOb ? matchedOb.category : catResult.category,
         accountId: targetAccountId || "acct-checking",
         cardLast4,
-        matchedBillId,
+        matchedBillId: matchedOb ? matchedOb.id : null,
+        matchedBillName: matchedOb ? matchedOb.name : null,
+        isRecurringCandidate: recurringInfo.isRecurringCandidate,
+        recurringReason: recurringInfo.recurringReason,
         simplefinTxId: sfTxId,
-        fingerprint,
-        notes: "SimpleFIN Live Bank Sync",
+        fingerprint: fpRaw,
+        notes: matchedOb ? `SimpleFIN Sync • ${matchedOb.name}` : "SimpleFIN Live Bank Sync",
         selected: true
       });
     });

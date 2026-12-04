@@ -478,12 +478,19 @@ export function findMatchingObligationForTransaction(tx, obligations = []) {
     return obligations.find((o) => o.id === tx.linkedBillId) || null;
   }
   const haystack = `${tx.merchant || ""} ${tx.description || ""}`.toUpperCase();
+  const haystackCompact = haystack.replace(/[^A-Z0-9]/g, "");
   const amt = Math.abs(Number(tx.amount) || 0);
 
   for (const ob of obligations) {
     if (ob.kind === "budget_cap") continue;
     const kws = ob.matchKeywords || [];
-    if (kws.some((kw) => haystack.includes(kw.toUpperCase()))) {
+    if (
+      kws.some((kw) => {
+        const kwUp = String(kw || "").toUpperCase();
+        const kwCompact = kwUp.replace(/[^A-Z0-9]/g, "");
+        return haystack.includes(kwUp) || (kwCompact.length >= 4 && haystackCompact.includes(kwCompact));
+      })
+    ) {
       const target = Number(ob.perShipmentAmount || ob.renewalAmount || ob.amount || 0);
       if (target <= 0 || Math.abs(amt - target) <= Math.max(35, target * 0.35) || ob.id === "bill-centerpoint-gas" || ob.id === "bill-ninestar-electric") {
         return ob;
@@ -710,15 +717,16 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     };
   });
 
+  const effectiveFixedBillsTotal = roundCents(fixedBillsPaidTotal + unpaidFixedBillsRemaining);
   const plannedOutflowTotal = roundCents(
     fixedBillsTotal + sinkingFundsTotal + renewalUncoveredCashDue + variableBudgetCapTotal
   );
   const effectiveVariableOutflow = Math.max(variableBudgetCapTotal, variableActualTotal);
   const netProjectedRemaining = roundCents(
-    monthlyIncome - fixedBillsTotal - sinkingFundsTotal - renewalUncoveredCashDue - effectiveVariableOutflow - unlinkedFixedActuals
+    monthlyIncome - effectiveFixedBillsTotal - sinkingFundsTotal - renewalUncoveredCashDue - effectiveVariableOutflow - unlinkedFixedActuals
   );
   const netActualCashRemaining = roundCents(
-    monthlyIncome - fixedBillsTotal - sinkingFundsTotal - renewalUncoveredCashDue - variableActualTotal - unlinkedFixedActuals
+    monthlyIncome - effectiveFixedBillsTotal - sinkingFundsTotal - renewalUncoveredCashDue - variableActualTotal - unlinkedFixedActuals
   );
 
   return {

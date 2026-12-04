@@ -213,7 +213,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Draft ACH",
-        matchKeywords: ["NEWREZ", "RATE MORTGAGE", "SHELLPOINT"],
+        matchKeywords: ["NEWREZ", "RATE MORTGAGE", "SHELLPOINT", "GUARANTEED RATE"],
         icon: "home",
         notes: "$1,287.24 P&I (6.675% APR) + $441.08 Escrow | Prin Bal: $199,649.55",
         needsVerify: false
@@ -293,6 +293,7 @@ export function createInitialHouseholdSeed() {
         dueDay: 1,
         cadence: "monthly",
         autoPay: false,
+        matchKeywords: ["CHILD'S INSURANCE", "CHILDS INSURANCE", "CHILD INSURANCE"],
         icon: "shield",
         notes: "Monthly coverage for Annabelle & Natalya",
         needsVerify: false
@@ -308,6 +309,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: false,
         effectiveStart: "2027-01-01",
+        matchKeywords: ["LAURIE'S INSURANCE", "LAURIES INSURANCE", "LAURIE INSURANCE"],
         icon: "shield",
         notes: "Effective January 1, 2027 — excluded from Nov/Dec 2026 monthly totals",
         needsVerify: false
@@ -385,6 +387,7 @@ export function createInitialHouseholdSeed() {
         cadence: "run_rate",
         autoPay: true,
         autoPayLabel: "Run-Rate",
+        matchKeywords: ["CAT FOOD", "LYLEE", "DASH"],
         icon: "paw",
         notes: "$25.00 per 24-pack (3oz cans) @ 1 can/day = $31.25/mo 30-day run-rate",
         needsVerify: false
@@ -402,7 +405,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Auto-Pay",
-        matchKeywords: ["YOUTUBE PREMIUM", "GOOGLE *YOUTUBE"],
+        matchKeywords: ["YOUTUBE PREMIUM", "GOOGLE *YOUTUBE", "YOUTUBEPREMIUM", "GOOGLEYOUTUBE"],
         icon: "sparkles",
         notes: "Family plan for Jesse, Laurie, Annabelle & Natalya",
         needsVerify: true
@@ -457,6 +460,7 @@ export function createInitialHouseholdSeed() {
         sinkingSaved: 32.50,
         cadence: "annual",
         isCostcoToggleable: true,
+        matchKeywords: ["COSTCO MEMBERSHIP", "COSTCO RENEWAL"],
         icon: "piggy",
         notes: "Annual membership reserve ($65/yr Gold Star or $130/yr Executive)",
         needsVerify: true
@@ -472,6 +476,7 @@ export function createInitialHouseholdSeed() {
         renewalAmount: 900.00,
         sinkingSaved: 225.00,
         cadence: "sinking",
+        matchKeywords: ["VANSICKLE", "LEONHARD"],
         icon: "piggy",
         notes: "Monthly chest freezer reserve for quarter/half cow restock",
         needsVerify: true
@@ -505,6 +510,7 @@ export function createInitialHouseholdSeed() {
         renewalAmount: 420.00,
         sinkingSaved: 105.00,
         cadence: "sinking",
+        matchKeywords: ["VET", "HEARTWORM", "SIMPARICA", "NEXGARD"],
         icon: "paw",
         notes: "Configurable annual vet visit & heartworm/flea buffer beyond $194.66/mo food baseline",
         needsVerify: true

@@ -329,7 +329,7 @@ export class HouseholdStore {
       kind,
       group,
       amount: cleanAmt,
-      ...(kind === "sinking_fund" ? { sinkingMonthly: cleanAmt, reserveBalance: 0 } : {}),
+      ...(kind === "sinking_fund" ? { sinkingMonthly: cleanAmt, sinkingSaved: 0 } : {}),
       dueDay,
       autoPay: Boolean(input.autoPay),
       needsVerify: false,
@@ -822,7 +822,8 @@ export class HouseholdStore {
       .filter((b) => !b.isBeforeEffectiveStart && b.effectiveAmount > 0)
       .map((b) => {
         const status = b.isPaid || b.isReconciledByTx ? "PAID" : "UNPAID";
-        return `${b.name}: $${b.effectiveAmount.toFixed(2)} [${status}, due day ${b.clampedDueDay || "N/A"}]`;
+        const kindTag = b.kind === "sinking_fund" ? `sinking, saved $${Number(b.sinkingSaved || 0).toFixed(2)}` : "fixed";
+        return `${b.name}: $${b.effectiveAmount.toFixed(2)} [${status}, ${kindTag}, due day ${b.clampedDueDay || "N/A"}]`;
       })
       .join("; ");
 
@@ -835,30 +836,42 @@ export class HouseholdStore {
       .map((c) => `${c.label}: $${c.total.toFixed(2)} (${c.count} tx)`)
       .join("; ");
 
-    const monthTxs = [...(s.monthTransactions || [])]
-      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+    const allMonthTxs = [...(s.monthTransactions || [])].sort((a, b) =>
+      String(b.date || "").localeCompare(String(a.date || ""))
+    );
+    const truncatedNote =
+      allMonthTxs.length > 200 ? ` (showing newest 200 of ${allMonthTxs.length})` : "";
+    const monthTxs = allMonthTxs
       .slice(0, 200)
       .map((tx) => {
         const acct = getBankAccountLabel(tx.accountId, bankAccounts);
         const card = tx.cardLast4 ? getCardDisplayLabel(tx.cardLast4, pncCards) : "No Card/ACH";
+        const kindTag = tx.linkedBillId || tx.source === "bill_pay" ? "RECURRING BILL" : "One-time";
         const note = tx.notes ? ` | ${tx.notes}` : "";
-        return `- ${tx.date} | ${tx.merchant} | $${Number(tx.amount || 0).toFixed(2)} | ${tx.category} | ${acct} | ${card} | ${tx.loggedBy || "Jesse"}${note}`;
+        return `- ${tx.date} | ${tx.merchant} | $${Number(tx.amount || 0).toFixed(2)} | ${tx.category} | ${kindTag} | ${acct} | ${card} | ${tx.loggedBy || "Jesse"}${note}`;
       })
       .join("\n");
+
+    const recentMonths = [-2, -1, 0].map((offset) => {
+      const mKey = shiftMonthKey(this.selectedMonth, offset);
+      const ms = computeMonthlySummary(this.data, mKey, this.todayIso);
+      return `${ms.monthLabel}: Income $${ms.monthlyIncome.toFixed(2)}, Bills $${ms.fixedBillsTotal.toFixed(2)}, Variable $${ms.variableActualTotal.toFixed(2)}, Tracked $${ms.totalTrackedSpend.toFixed(2)}`;
+    });
 
     const systemContext = [
       "You are the Hicks Household Financial Assistant for Jesse and Laurie (Greenfield, IN).",
       "Be concise, practical, and accurate using ONLY the live household numbers and itemized transactions below.",
-      "When asked about spending in a category, merchant, card, or account, list the matching itemized transactions with dates and amounts.",
+      "When asked about spending in a category, merchant, card, or account, list the matching itemized transactions with dates and amounts, and distinguish [RECURRING BILL] vs [One-time] purchases.",
       `Month: ${s.monthLabel} (Today: ${snap.todayIso})`,
       `Balances — Checking (Main): $${s.checkingBalance.toFixed(2)}, Savings: $${s.savingsOnlyBalance.toFixed(2)}, Growth: $${s.growthBalance.toFixed(2)}`,
       `Projected Checking (Main) EOM: $${s.projectedCheckingEom.toFixed(2)} (Remaining month deposits: $${s.remainingPaychecksInMonth.toFixed(2)})`,
       `Month Income: $${s.monthlyIncome.toFixed(2)} | Fixed Bills Total: $${s.fixedBillsTotal.toFixed(2)} ($${s.unpaidFixedBillsRemaining.toFixed(2)} unpaid)`,
       `Variable Spend Actual: $${s.variableActualTotal.toFixed(2)} / Cap: $${s.variableBudgetCapTotal.toFixed(2)}`,
+      `3-Month Trend: ${recentMonths.join(" | ")}`,
       allBillsList ? `Bills & Reserves: ${allBillsList}` : "No scheduled bills.",
       allCategories ? `Category Totals: ${allCategories}` : "No category spend logged yet.",
       cardSummary ? `Spend by PNC Card: ${cardSummary}` : "",
-      monthTxs ? `Itemized Transactions for ${s.monthLabel} (${(s.monthTransactions || []).length} total):\n${monthTxs}` : `No transactions logged in ${s.monthLabel} yet.`
+      monthTxs ? `Itemized Transactions for ${s.monthLabel}${truncatedNote}:\n${monthTxs}` : `No transactions logged in ${s.monthLabel} yet.`
     ]
       .filter(Boolean)
       .join("\n");
