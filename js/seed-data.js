@@ -161,6 +161,13 @@ export function getBankAccountLabel(accountId, bankAccounts = []) {
   return found?.name || "Checking (Main)";
 }
 
+export function createDefaultPncCards() {
+  return [
+    { id: "card-5182", last4: "5182", label: "Jesse •5182", owner: "Jesse", cardType: "debit" },
+    { id: "card-8167", last4: "8167", label: "Laurie •8167", owner: "Laurie", cardType: "debit" }
+  ];
+}
+
 export function createInitialHouseholdSeed() {
   return {
     profile: {
@@ -168,7 +175,7 @@ export function createInitialHouseholdSeed() {
       location: "Greenfield, IN",
       activeVehicle: ACTIVE_VEHICLE,
       bankAccounts: createDefaultBankAccounts(),
-      pncCards: [],
+      pncCards: createDefaultPncCards(),
       incomeStreams: createConfirmedIncomeStreams(),
       mortgage: {
         lender: "Rate / Newrez",

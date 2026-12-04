@@ -8,6 +8,7 @@
 import {
   createInitialHouseholdSeed,
   createDefaultBankAccounts,
+  createDefaultPncCards,
   createConfirmedIncomeStreams,
   containsExcludedBusinessKeyword,
   normalizeCardLast4,
@@ -34,7 +35,14 @@ function upgradeHouseholdDataSchema(incoming) {
     }
   }
   if (!Array.isArray(incoming.profile.pncCards)) {
-    incoming.profile.pncCards = [];
+    incoming.profile.pncCards = createDefaultPncCards();
+  } else {
+    const existingLast4 = new Set(incoming.profile.pncCards.map((c) => normalizeCardLast4(c.last4)).filter(Boolean));
+    for (const def of createDefaultPncCards()) {
+      if (!existingLast4.has(def.last4)) {
+        incoming.profile.pncCards.push(def);
+      }
+    }
   }
   if (!incoming.profile.settings) {
     incoming.profile.settings = { bubbaFoodMode: "run_rate", primeBillingMode: "monthly", costcoTier: "gold", incomeSchemaVersion: 2 };
@@ -691,10 +699,14 @@ export class HouseholdStore {
     const created = [];
     const seenCards = [];
 
+    const knownCards = Array.isArray(this.data.profile?.pncCards) ? this.data.profile.pncCards : [];
     rowsToImport.forEach((row, idx) => {
       const txId = `tx-csv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
       const cardLast4 = normalizeCardLast4(row.cardLast4) || fallbackCard || null;
       if (cardLast4) seenCards.push(cardLast4);
+      const cardMeta = cardLast4
+        ? knownCards.find((c) => normalizeCardLast4(c.last4) === cardLast4)
+        : null;
 
       const tx = {
         id: txId,
@@ -705,7 +717,7 @@ export class HouseholdStore {
         category: row.category,
         accountId: normalizeAccountId(row.accountId || resolvedAccountId),
         cardLast4,
-        loggedBy: effectiveMember,
+        loggedBy: cardMeta?.owner || effectiveMember,
         loggedByEmail: this.syncStatus?.authUser?.email || null,
         source: row.simplefinTxId ? "simplefin_sync" : "csv_import",
         ...(row.simplefinTxId ? { simplefinTxId: row.simplefinTxId } : {}),
