@@ -566,7 +566,7 @@ export class HouseholdSyncAdapter {
     const { getAI, getGenerativeModel, GoogleAIBackend } = fb.aiMod;
     const ai = getAI(fb.app, { backend: new GoogleAIBackend() });
     const model = getGenerativeModel(ai, {
-      model: HOUSEHOLD_SETTINGS.geminiModel || "gemini-2.5-flash",
+      model: HOUSEHOLD_SETTINGS.geminiModel || "gemini-3.5-flash-lite",
       ...(systemInstruction ? { systemInstruction } : {})
     });
     const result = await model.generateContent(prompt);
