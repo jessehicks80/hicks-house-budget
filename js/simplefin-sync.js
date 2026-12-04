@@ -63,16 +63,22 @@ export function mapSimplefinPayloadToHousehold(
 
     const txs = Array.isArray(acct.transactions) ? acct.transactions : [];
     const ledgerBalance = roundCents(parseFloat(acct.balance) || 0);
+    const pendingTxs = txs.filter((t) => Boolean(t.pending));
     const pendingDelta = roundCents(
-      txs
-        .filter((t) => Boolean(t.pending))
-        .reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
+      pendingTxs.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
     );
     const rawAvail = acct["available-balance"];
-    const hasExplicitAvail = rawAvail !== undefined && rawAvail !== null && String(rawAvail).trim() !== "" && Number.isFinite(parseFloat(rawAvail));
-    const availableBalance = hasExplicitAvail
+    const hasExplicitAvail =
+      rawAvail !== undefined &&
+      rawAvail !== null &&
+      String(rawAvail).trim() !== "" &&
+      Number.isFinite(parseFloat(rawAvail));
+    let availableBalance = hasExplicitAvail
       ? roundCents(parseFloat(rawAvail))
       : roundCents(ledgerBalance + pendingDelta);
+    if (hasExplicitAvail && Math.abs(availableBalance - ledgerBalance) < 0.01 && Math.abs(pendingDelta) >= 0.01) {
+      availableBalance = roundCents(ledgerBalance + pendingDelta);
+    }
     const balanceIsoDate = epochSecondsToIsoDate(acct["balance-date"]);
 
     matchedAccounts.push({
@@ -84,6 +90,7 @@ export function mapSimplefinPayloadToHousehold(
       ledgerBalance,
       availableBalance,
       pendingDelta,
+      pendingCount: pendingTxs.length,
       balanceIsoDate,
       txCount: txs.length
     });

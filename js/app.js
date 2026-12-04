@@ -3308,15 +3308,19 @@ function openSimplefinModal(triggerEl = null) {
 
     const acctsHtml = sfMapped.matchedAccounts
       .map((a) => {
+        const pendingNote =
+          a.pendingCount > 0
+            ? ` • ${a.pendingCount} pending (${usd(a.pendingDelta)})`
+            : " • 0 pending from bank";
         const diffNote =
           a.ledgerBalance !== undefined && Math.abs(a.availableBalance - a.ledgerBalance) >= 0.01
-            ? ` • Posted: ${usd(a.ledgerBalance)} (incl. pending)`
+            ? ` • Posted: ${usd(a.ledgerBalance)}`
             : "";
         return `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:10px;padding:10px 12px;margin-bottom:8px">
           <div>
             <div style="font-weight:700;color:var(--text-primary)">${escapeHtml(a.sfName)}</div>
-            <div style="font-size:0.74rem;color:var(--text-secondary)">${escapeHtml(a.orgName)} • As of ${escapeHtml(a.balanceIsoDate)} • ${a.txCount} raw tx${escapeHtml(diffNote)}</div>
+            <div style="font-size:0.74rem;color:var(--text-secondary)">${escapeHtml(a.orgName)} • As of ${escapeHtml(a.balanceIsoDate)} • ${a.txCount} raw tx${escapeHtml(pendingNote)}${escapeHtml(diffNote)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <strong class="mono-num" style="font-size:1rem;color:var(--accent-ok)">${usd(a.availableBalance)}</strong>
