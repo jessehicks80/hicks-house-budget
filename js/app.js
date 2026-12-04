@@ -176,6 +176,18 @@ function renderMemberAvatar(member, gamification, size = 20) {
 }
 
 async function compressImageToAvatarDataUrl(file, size = 128) {
+  const isGif = file.type === "image/gif" || /\.gif$/i.test(file.name || "");
+  if (isGif) {
+    if (file.size > 350 * 1024) {
+      throw new Error("GIF is over 350 KB — please use a smaller GIF so it syncs cleanly.");
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Could not read GIF file"));
+      reader.readAsDataURL(file);
+    });
+  }
   const bitmap = await createImageBitmap(file).catch(
     () =>
       new Promise((resolve, reject) => {
