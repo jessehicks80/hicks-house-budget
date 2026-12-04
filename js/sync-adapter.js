@@ -139,7 +139,7 @@ export class HouseholdSyncAdapter {
       if (appCheckMod && HOUSEHOLD_SETTINGS.appCheckRecaptchaSiteKey) {
         try {
           appCheckMod.initializeAppCheck(app, {
-            provider: new appCheckMod.ReCaptchaV3Provider(HOUSEHOLD_SETTINGS.appCheckRecaptchaSiteKey),
+            provider: new appCheckMod.ReCaptchaEnterpriseProvider(HOUSEHOLD_SETTINGS.appCheckRecaptchaSiteKey),
             isTokenAutoRefreshEnabled: true
           });
         } catch (err) {
