@@ -1406,7 +1406,8 @@ function renderBillsAndCalendarView(snapshot) {
 
     const billChips = dayItems
       .map((item) => {
-        const cls = item.isPaid || item.isReconciledByTx
+        const isPaidChip = Boolean(item.isPaid || item.isReconciledByTx);
+        const cls = isPaidChip
           ? "paid"
           : item.isBeforeEffectiveStart
           ? ""
@@ -1422,7 +1423,8 @@ function renderBillsAndCalendarView(snapshot) {
           : amtNum % 1 === 0
           ? `$${amtNum}`
           : `$${amtNum.toFixed(2)}`;
-        return `<div class="cal-chip ${cls}" title="${escapeHtml(item.name)}: ${usd(amtNum)}">${escapeHtml(shortName)} · ${dispAmt}</div>`;
+        const checkPrefix = isPaidChip ? "✓ " : "";
+        return `<div class="cal-chip ${cls}" title="${escapeHtml(item.name)}: ${usd(amtNum)}${isPaidChip ? " (Paid)" : ""}">${checkPrefix}${escapeHtml(shortName)} · ${dispAmt}</div>`;
       })
       .join("");
 
