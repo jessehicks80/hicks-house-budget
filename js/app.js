@@ -28,8 +28,7 @@ import {
   AVATAR_BADGES,
   normalizeGamificationState,
   getLevelInfo,
-  getUnlockedPerks,
-  computeNoSpendPunchCard
+  getUnlockedPerks
 } from "./rewards.js";
 
 const THEMES = [
@@ -600,12 +599,6 @@ function renderRewardsDashboardCard(snapshot) {
   const perks = getUnlockedPerks(g);
   const lvl = perks.levelInfo;
   const checkedInToday = g.lastCheckinDate === snapshot.todayIso;
-  const punch = computeNoSpendPunchCard(
-    snapshot.data.transactions || [],
-    snapshot.data.obligations || [],
-    snapshot.todayIso,
-    14
-  );
   const jBadge = AVATAR_BADGES.find((b) => b.id === (g.selectedBadgeByMember?.Jesse || "sloth")) || AVATAR_BADGES[0];
   const lBadge = AVATAR_BADGES.find((b) => b.id === (g.selectedBadgeByMember?.Laurie || "spark")) || AVATAR_BADGES[1];
 
@@ -613,7 +606,7 @@ function renderRewardsDashboardCard(snapshot) {
     <div class="card" style="margin-top:16px">
       <div class="card-header">
         <div>
-          <h2 class="card-title">🏆 Daily Streak &amp; No-Spend Punch Card</h2>
+          <h2 class="card-title">🏆 Daily Streak &amp; Household Rewards</h2>
           <p class="card-subtitle">
             Level <strong>${lvl.level}</strong> (${g.xpTotal} XP • ${lvl.xpToNext} XP to Lv ${lvl.level + 1})
             • Streak: <strong>🔥 ${g.streak} day${g.streak === 1 ? "" : "s"}</strong>
@@ -625,7 +618,7 @@ function renderRewardsDashboardCard(snapshot) {
             ${checkedInToday ? "✓ Checked In Today (+15 XP)" : "⚡ Check In Today (+15 XP)"}
           </button>
           <button type="button" class="btn btn-sm tap-target" id="btn-open-rewards-modal">
-            Badges &amp; 30-Day Card
+            Badges &amp; Perks
           </button>
         </div>
       </div>
@@ -634,25 +627,9 @@ function renderRewardsDashboardCard(snapshot) {
         <div class="progress-fill ok" style="width:${lvl.pct}%"></div>
       </div>
 
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:0.8rem;color:var(--text-secondary);margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:0.8rem;color:var(--text-secondary)">
         <span>${jBadge.emoji} Jesse: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Jesse || 0} XP</strong> • ${lBadge.emoji} Laurie: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Laurie || 0} XP</strong></span>
-        <span>🛡️ 1-Day Weekend Grace Active • 14-Day No-Spend: <strong style="color:var(--accent-ok)">${punch.noSpendCount}/${punch.totalDays} days</strong></span>
-      </div>
-
-      <div class="punch-grid">
-        ${punch.cells
-          .map(
-            (c) => `
-          <button type="button" class="punch-cell ${c.isNoSpend ? "no-spend" : ""} ${c.isToday ? "today" : ""}" data-punch-info="${escapeHtml(
-              `${c.weekday} ${c.iso.slice(5)}: ${c.isNoSpend ? "No-Spend Day! ($0 discretionary)" : `${usd(c.discretionarySpend)} discretionary spend`}`
-            )}">
-            <span style="font-size:0.65rem;opacity:0.8">${c.weekday}</span>
-            <strong class="mono-num">${c.dayNum}</strong>
-            <span>${c.isNoSpend ? "⭐" : usd(c.discretionarySpend).replace(".00", "")}</span>
-          </button>
-        `
-          )
-          .join("")}
+        <span>🛡️ 1-Day Weekend Grace Active • +10 XP Receipt Tag • +25 XP On-Time Bill</span>
       </div>
     </div>
   `;
@@ -673,11 +650,6 @@ function bindRewardsDashboardEvents(container) {
     }
   });
   container.querySelector("#btn-open-rewards-modal")?.addEventListener("click", (e) => openRewardsModal(e.currentTarget));
-  container.querySelectorAll("[data-punch-info]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      showToast(btn.getAttribute("data-punch-info"));
-    });
-  });
 }
 
 /* ========================= SIMPLE HOME VIEW (CALM, PLAIN-ENGLISH) ========================= */
@@ -4040,17 +4012,11 @@ function openSyncModal(triggerEl = null) {
   });
 }
 
-/* 8. Household Rewards, 30-Day No-Spend Punch Card & Perks Modal */
+/* 8. Household Rewards & Perks Modal */
 function openRewardsModal(triggerEl = null) {
   const g = normalizeGamificationState(store.data.profile?.gamification);
   const perks = getUnlockedPerks(g);
   const lvl = perks.levelInfo;
-  const punch30 = computeNoSpendPunchCard(
-    store.data.transactions || [],
-    store.data.obligations || [],
-    store.todayIso,
-    30
-  );
   const member = store.getDefaultMember();
   const activeBadgeId = g.selectedBadgeByMember?.[member] || "sloth";
 
@@ -4075,28 +4041,6 @@ function openRewardsModal(triggerEl = null) {
       </div>
       <div style="font-size:0.75rem;color:var(--text-muted);margin-top:6px">
         +15 XP Daily Check-In / Bank Sync (1-Day Weekend Grace) • +10 XP Inbox Zero Tag / Quick-Add • +25 XP Bill Paid On Time
-      </div>
-    </div>
-
-    <div style="margin-bottom:14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <strong style="font-size:0.86rem">30-Day No-Spend Punch Card</strong>
-        <span class="pill pill-ok">${punch30.noSpendCount}/30 No-Spend Days</span>
-      </div>
-      <div class="punch-grid">
-        ${punch30.cells
-          .map(
-            (c) => `
-          <button type="button" class="punch-cell ${c.isNoSpend ? "no-spend" : ""} ${c.isToday ? "today" : ""}" data-modal-punch="${escapeHtml(
-              `${c.weekday} ${c.iso}: ${c.isNoSpend ? "No-Spend Day! ($0 discretionary)" : `${usd(c.discretionarySpend)} discretionary`}`
-            )}">
-            <span style="font-size:0.62rem;opacity:0.8">${c.weekday}</span>
-            <strong class="mono-num">${c.dayNum}</strong>
-            <span>${c.isNoSpend ? "⭐" : usd(c.discretionarySpend).replace(".00", "")}</span>
-          </button>
-        `
-          )
-          .join("")}
       </div>
     </div>
 
@@ -4161,9 +4105,6 @@ function openRewardsModal(triggerEl = null) {
   );
 
   const root = document.getElementById("modal-root");
-  root.querySelectorAll("[data-modal-punch]").forEach((btn) => {
-    btn.addEventListener("click", () => showToast(btn.getAttribute("data-modal-punch")));
-  });
   root.querySelectorAll("[data-pick-badge]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const bId = btn.getAttribute("data-pick-badge");
