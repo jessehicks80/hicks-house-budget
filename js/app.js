@@ -163,6 +163,53 @@ function launchCelebrationConfetti() {
   setTimeout(() => burst.remove(), 1400);
 }
 
+function renderMemberAvatar(member, gamification, size = 20) {
+  const g = normalizeGamificationState(gamification);
+  const who = member === "Laurie" ? "Laurie" : "Jesse";
+  const customUrl = g.avatarByMember?.[who];
+  if (customUrl && customUrl.startsWith("data:image/")) {
+    return `<img src="${customUrl}" alt="${escapeHtml(who)}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;vertical-align:middle;border:1px solid var(--border-strong);flex-shrink:0" />`;
+  }
+  const badgeId = g.selectedBadgeByMember?.[who] || (who === "Laurie" ? "spark" : "sloth");
+  const badge = AVATAR_BADGES.find((b) => b.id === badgeId) || AVATAR_BADGES[0];
+  return `<span style="font-size:${Math.round(size * 0.85)}px;line-height:1">${badge.emoji}</span>`;
+}
+
+async function compressImageToAvatarDataUrl(file, size = 128) {
+  const bitmap = await createImageBitmap(file).catch(
+    () =>
+      new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        img.onerror = (err) => {
+          URL.revokeObjectURL(url);
+          reject(err);
+        };
+        img.src = url;
+      })
+  );
+  const w = bitmap.width || 1;
+  const h = bitmap.height || 1;
+  const side = Math.min(w, h);
+  const sx = Math.floor((w - side) / 2);
+  const sy = Math.floor((h - side) / 2);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
+  if (typeof bitmap.close === "function") bitmap.close();
+
+  const webp = canvas.toDataURL("image/webp", 0.82);
+  if (webp.startsWith("data:image/webp")) return webp;
+  return canvas.toDataURL("image/jpeg", 0.84);
+}
+
 function applyViewModeUi() {
   const isSimple = uiViewMode === "simple";
   const modeIcon = document.getElementById("view-mode-icon");
@@ -265,9 +312,7 @@ function renderApp(snapshot) {
     const g = normalizeGamificationState(data.profile?.gamification);
     const lvl = getLevelInfo(g.xpTotal);
     const member = store.getDefaultMember();
-    const badgeId = g.selectedBadgeByMember?.[member] || "sloth";
-    const badge = AVATAR_BADGES.find((b) => b.id === badgeId) || AVATAR_BADGES[0];
-    rewardsPillEl.textContent = `${badge.emoji} 🔥 ${g.streak}d • Lv ${lvl.level} • ${g.xpTotal} XP`;
+    rewardsPillEl.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px">${renderMemberAvatar(member, g, 20)}<span>🔥 ${g.streak}d • Lv ${lvl.level} • ${g.xpTotal} XP</span></span>`;
   }
 
   const syncIconEl = document.getElementById("sync-status-icon");
@@ -599,8 +644,6 @@ function renderRewardsDashboardCard(snapshot) {
   const perks = getUnlockedPerks(g);
   const lvl = perks.levelInfo;
   const checkedInToday = g.lastCheckinDate === snapshot.todayIso;
-  const jBadge = AVATAR_BADGES.find((b) => b.id === (g.selectedBadgeByMember?.Jesse || "sloth")) || AVATAR_BADGES[0];
-  const lBadge = AVATAR_BADGES.find((b) => b.id === (g.selectedBadgeByMember?.Laurie || "spark")) || AVATAR_BADGES[1];
 
   return `
     <div class="card" style="margin-top:16px">
@@ -628,7 +671,11 @@ function renderRewardsDashboardCard(snapshot) {
       </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:0.8rem;color:var(--text-secondary)">
-        <span>${jBadge.emoji} Jesse: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Jesse || 0} XP</strong> • ${lBadge.emoji} Laurie: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Laurie || 0} XP</strong></span>
+        <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="display:inline-flex;align-items:center;gap:5px">${renderMemberAvatar("Jesse", g, 22)} Jesse: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Jesse || 0} XP</strong></span>
+          <span>•</span>
+          <span style="display:inline-flex;align-items:center;gap:5px">${renderMemberAvatar("Laurie", g, 22)} Laurie: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Laurie || 0} XP</strong></span>
+        </span>
         <span>🛡️ 1-Day Weekend Grace Active • +10 XP Receipt Tag • +25 XP On-Time Bill</span>
       </div>
     </div>
@@ -4047,6 +4094,38 @@ function openRewardsModal(triggerEl = null) {
     </div>
 
     <div style="margin-bottom:14px">
+      <strong style="display:block;font-size:0.86rem;margin-bottom:8px">Custom Profile Pictures (Syncs Across Devices)</strong>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px">
+        ${["Jesse", "Laurie"]
+          .map(
+            (who) => `
+          <div style="background:var(--bg-elevated);padding:10px;border-radius:12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0">
+              ${renderMemberAvatar(who, g, 34)}
+              <div style="min-width:0">
+                <div style="font-weight:700;font-size:0.84rem">${who}</div>
+                <div style="font-size:0.7rem;color:var(--text-secondary)">${g.avatarByMember?.[who] ? "Custom PFP" : "Emoji Badge"}</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:4px">
+              <label class="btn btn-sm tap-target file-upload-label" style="cursor:pointer;padding:0 10px">
+                <input type="file" accept="image/*" class="sr-only" data-upload-pfp="${who}" />
+                <span>Upload</span>
+              </label>
+              ${
+                g.avatarByMember?.[who]
+                  ? `<button type="button" class="btn btn-sm tap-target" data-clear-pfp="${who}" title="Remove Custom PFP" aria-label="Remove ${who} PFP">${icon("x", 14)}</button>`
+                  : ""
+              }
+            </div>
+          </div>
+        `
+          )
+          .join("")}
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px">
       <strong style="display:block;font-size:0.86rem;margin-bottom:8px">Unlockable Avatar Badges (${escapeHtml(member)})</strong>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px">
         ${perks.badges
@@ -4107,6 +4186,29 @@ function openRewardsModal(triggerEl = null) {
   );
 
   const root = document.getElementById("modal-root");
+  root.querySelectorAll("[data-upload-pfp]").forEach((input) => {
+    input.addEventListener("change", async (e) => {
+      const who = input.getAttribute("data-upload-pfp");
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await compressImageToAvatarDataUrl(file, 128);
+        await store.setMemberAvatar(who, dataUrl);
+        openRewardsModal(lastModalTriggerEl);
+        showToast(`Updated ${who}'s profile picture!`);
+      } catch (err) {
+        showToast(`Could not load image: ${err.message || "Unsupported format"}`);
+      }
+    });
+  });
+  root.querySelectorAll("[data-clear-pfp]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const who = btn.getAttribute("data-clear-pfp");
+      await store.setMemberAvatar(who, null);
+      openRewardsModal(lastModalTriggerEl);
+      showToast(`Removed ${who}'s custom profile picture`);
+    });
+  });
   root.querySelectorAll("[data-pick-badge]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const bId = btn.getAttribute("data-pick-badge");

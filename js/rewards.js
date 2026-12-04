@@ -49,6 +49,7 @@ export function createDefaultGamificationState() {
     taggedTxIds: [],
     onTimeBillKeys: [],
     selectedBadgeByMember: { Jesse: "sloth", Laurie: "spark" },
+    avatarByMember: { Jesse: null, Laurie: null },
     celebrationsEnabled: true,
     recentEvents: []
   };
@@ -73,6 +74,10 @@ export function normalizeGamificationState(raw) {
     selectedBadgeByMember: {
       Jesse: raw.selectedBadgeByMember?.Jesse || "sloth",
       Laurie: raw.selectedBadgeByMember?.Laurie || "spark"
+    },
+    avatarByMember: {
+      Jesse: typeof raw.avatarByMember?.Jesse === "string" && raw.avatarByMember.Jesse.startsWith("data:image/") ? raw.avatarByMember.Jesse : null,
+      Laurie: typeof raw.avatarByMember?.Laurie === "string" && raw.avatarByMember.Laurie.startsWith("data:image/") ? raw.avatarByMember.Laurie : null
     },
     celebrationsEnabled: raw.celebrationsEnabled !== false,
     recentEvents: Array.isArray(raw.recentEvents) ? raw.recentEvents.slice(0, 15) : []

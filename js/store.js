@@ -727,6 +727,26 @@ export class HouseholdStore {
     this._notify();
   }
 
+  async setMemberAvatar(member, dataUrl = null) {
+    const g = normalizeGamificationState(this.data.profile.gamification);
+    const who = member === "Laurie" ? "Laurie" : "Jesse";
+    const safeUrl =
+      typeof dataUrl === "string" && dataUrl.startsWith("data:image/") ? dataUrl : null;
+    this.data.profile.gamification = {
+      ...g,
+      avatarByMember: {
+        ...g.avatarByMember,
+        [who]: safeUrl
+      }
+    };
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "gamification",
+      value: this.data.profile.gamification
+    });
+    this._notify();
+  }
+
   async toggleCelebrations(enabled) {
     const g = normalizeGamificationState(this.data.profile.gamification);
     this.data.profile.gamification = {
