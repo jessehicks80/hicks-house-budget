@@ -14,9 +14,10 @@ import {
   calculatePetConsumption,
   calculateMortgageProjection,
   computeMonthlySummary,
-  parseCenterPointEmailStatement
+  parseCenterPointEmailStatement,
+  findMatchingObligationForTransaction
 } from "../js/scheduler.js";
-import { analyzeCsvStatement, decipherCsvAccount } from "../js/csv-importer.js";
+import { analyzeCsvStatement, decipherCsvAccount, extractCardLast4 } from "../js/csv-importer.js";
 import { mapSimplefinPayloadToHousehold } from "../js/simplefin-sync.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -407,7 +408,28 @@ test("Audit Fixes: Internal Transfers Excluded, Positive absAmt Rules, & Recurri
   assert.equal(mapped.parsedTransactions[1].recurringReason, "Bank marked recurring / autopay");
 });
 
+test("Laurie (8167) & Jesse (5182) PNC card extraction and Guaranteed Rate mortgage matching", () => {
+  const seed = createInitialHouseholdSeed();
+  assert.equal(seed.profile.pncCards.length, 2);
+  assert.equal(seed.profile.pncCards[0].last4, "5182");
+  assert.equal(seed.profile.pncCards[1].last4, "8167");
 
+  // PNC card patterns (including space before **** or * or CHECKCARD / DEBIT CARD PURCHASE)
+  assert.equal(extractCardLast4("", "DEBIT CARD PURCHASE ****8167 KROGER"), "8167");
+  assert.equal(extractCardLast4("", "POS PURCHASE *8167 TARGET"), "8167");
+  assert.equal(extractCardLast4("", "CHECKCARD 8167 AMAZON"), "8167");
+  assert.equal(extractCardLast4("", "VISA DDA PUR 5182 MEIJER"), "5182");
+  // ACH ref *4089 should NOT be misidentified as a debit card
+  assert.equal(extractCardLast4("", "*4089 MTGE PAYMTGUARANTEED RATE WEB GUARANTEED PAYMT"), null);
 
-
-
+  // Guaranteed Rate ACH matches canonical bill-mortgage (never duplicated)
+  const matched = findMatchingObligationForTransaction(
+    {
+      merchant: "Rate / Newrez Mortgage",
+      description: "*4089 MTGE PAYMTGUARANTEED RATE WEB GUARANTEED PAYMT",
+      amount: 1728.32
+    },
+    seed.obligations
+  );
+  assert.equal(matched?.id, "bill-mortgage");
+});

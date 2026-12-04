@@ -16,8 +16,8 @@ import {
   getCardDisplayLabel,
   getBankAccountLabel
 } from "./seed-data.js";
-import { computeMonthlySummary, roundCents, shiftMonthKey } from "./scheduler.js";
-import { buildTransactionFingerprint } from "./csv-importer.js";
+import { computeMonthlySummary, roundCents, shiftMonthKey, findMatchingObligationForTransaction } from "./scheduler.js";
+import { buildTransactionFingerprint, extractCardLast4 } from "./csv-importer.js";
 import { HouseholdSyncAdapter } from "./sync-adapter.js";
 
 function upgradeHouseholdDataSchema(incoming) {
@@ -62,18 +62,92 @@ function upgradeHouseholdDataSchema(incoming) {
 
   // Ensure new `matchKeywords` & `isCashOutflowSinking` metadata are present on seeded obligations
   const seedObs = new Map(createInitialHouseholdSeed().obligations.map((o) => [o.id, o]));
-  incoming.obligations = (incoming.obligations || []).map((ob) => {
-    const ref = seedObs.get(ob.id);
-    if (!ref) return ob;
-    return {
-      ...ref,
-      ...ob,
-      matchKeywords: ob.matchKeywords || ref.matchKeywords,
-      isCashOutflowSinking: ob.isCashOutflowSinking ?? ref.isCashOutflowSinking
-    };
-  });
+  const removedDuplicateBillIds = [];
+  const hasSeedMortgage = (incoming.obligations || []).some((o) => o.id === "bill-mortgage");
+  const mortgageRef = seedObs.get("bill-mortgage");
 
-  return { state: incoming, didUpgradeIncome };
+  incoming.obligations = (incoming.obligations || [])
+    .filter((ob) => {
+      if (hasSeedMortgage && ob.id !== "bill-mortgage" && ob.kind !== "budget_cap") {
+        const hay = `${ob.name || ""} ${ob.notes || ""}`.toUpperCase();
+        const isMortgageDup =
+          /\b(NEWREZ|RATE\s*MORTGAGE|GUARANTEED\s*RATE|MTGE\s*PAYMT|GUARANTEED\s*PAYMT|SHELLPOINT)\b/.test(hay) &&
+          Math.abs((Number(ob.amount) || 0) - Number(mortgageRef?.amount || 1728.32)) <= 100;
+        if (isMortgageDup) {
+          removedDuplicateBillIds.push(ob.id);
+          return false;
+        }
+      }
+      return true;
+    })
+    .map((ob) => {
+      const ref = seedObs.get(ob.id);
+      if (!ref) return ob;
+      const mergedKeywords = Array.from(
+        new Set([...(ref.matchKeywords || []), ...(ob.matchKeywords || [])])
+      );
+      return {
+        ...ref,
+        ...ob,
+        matchKeywords: mergedKeywords,
+        isCashOutflowSinking: ob.isCashOutflowSinking ?? ref.isCashOutflowSinking
+      };
+    });
+
+  // Remap billStatuses & transactions if duplicate mortgage obligations were removed
+  if (removedDuplicateBillIds.length > 0 && incoming.billStatuses) {
+    const dupSet = new Set(removedDuplicateBillIds);
+    for (const [k, v] of Object.entries(incoming.billStatuses)) {
+      const sep = k.indexOf("_");
+      if (sep > 0) {
+        const billId = k.slice(sep + 1);
+        if (dupSet.has(billId)) {
+          const monthPrefix = k.slice(0, sep);
+          const canonicalKey = `${monthPrefix}_bill-mortgage`;
+          if (!incoming.billStatuses[canonicalKey]) {
+            incoming.billStatuses[canonicalKey] = { ...v, billId: "bill-mortgage" };
+          }
+          delete incoming.billStatuses[k];
+        }
+      }
+    }
+  }
+
+  // Backfill cardLast4 & loggedBy from known PNC cards (5182 Jesse, 8167 Laurie) on existing transactions
+  const knownCards = Array.isArray(incoming.profile.pncCards) ? incoming.profile.pncCards : [];
+  const knownLast4s = knownCards.map((c) => normalizeCardLast4(c.last4)).filter(Boolean);
+  const dupIdSet = new Set(removedDuplicateBillIds);
+  const updatedTransactions = [];
+
+  if (Array.isArray(incoming.transactions)) {
+    incoming.transactions = incoming.transactions.map((tx) => {
+      let changed = false;
+      let next = tx;
+
+      if (tx.linkedBillId && dupIdSet.has(tx.linkedBillId)) {
+        next = { ...next, linkedBillId: "bill-mortgage" };
+        changed = true;
+      }
+
+      if (!normalizeCardLast4(next.cardLast4)) {
+        const detected = extractCardLast4("", next.description || next.merchant || "", next.notes || "", knownLast4s);
+        if (detected) {
+          const cardMeta = knownCards.find((c) => normalizeCardLast4(c.last4) === detected);
+          next = {
+            ...next,
+            cardLast4: detected,
+            ...(cardMeta?.owner ? { loggedBy: cardMeta.owner } : {})
+          };
+          changed = true;
+        }
+      }
+
+      if (changed) updatedTransactions.push(next);
+      return next;
+    });
+  }
+
+  return { state: incoming, didUpgradeIncome, removedDuplicateBillIds, updatedTransactions };
 }
 
 export class HouseholdStore {
@@ -93,13 +167,24 @@ export class HouseholdStore {
 
     this.adapter = new HouseholdSyncAdapter(
       (incomingData) => {
-        const { state, didUpgradeIncome } = upgradeHouseholdDataSchema(incomingData);
+        const { state, didUpgradeIncome, removedDuplicateBillIds, updatedTransactions } =
+          upgradeHouseholdDataSchema(incomingData);
         this.data = state;
         if (didUpgradeIncome) {
           this.adapter.persistStateChange(this.data, {
             type: "profileField",
             field: "incomeStreams",
             value: this.data.profile.incomeStreams
+          });
+        }
+        if (removedDuplicateBillIds?.length) {
+          removedDuplicateBillIds.forEach((dupId) => {
+            this.adapter.persistStateChange(this.data, { type: "deleteObligation", id: dupId });
+          });
+        }
+        if (updatedTransactions?.length) {
+          updatedTransactions.forEach((tx) => {
+            this.adapter.persistStateChange(this.data, { type: "transaction", item: tx });
           });
         }
         this._notify();
@@ -322,6 +407,13 @@ export class HouseholdStore {
     const cleanAmt = roundCents(input.amount || 0);
     if (!Number.isFinite(cleanAmt) || cleanAmt < 0) {
       return { error: "Please enter a valid non-negative amount." };
+    }
+    const existingMatch = findMatchingObligationForTransaction(
+      { merchant: cleanName, description: `${cleanName} ${input.notes || ""}`, amount: cleanAmt },
+      this.data.obligations
+    );
+    if (existingMatch) {
+      return { error: `Already tracked as "${existingMatch.name}" (${existingMatch.amount ? `$${existingMatch.amount}` : "recurring bill"}).` };
     }
     const kind = input.kind === "sinking_fund" || input.kind === "budget_cap" ? input.kind : "fixed_bill";
     const group =

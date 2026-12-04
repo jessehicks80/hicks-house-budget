@@ -145,19 +145,33 @@ export function detectCsvColumns(headerRow = []) {
  * Extracts a 4-digit PNC card number from a dedicated CSV column or from Description / Memo text
  * (e.g. "CARD 1234", "XXXX1234", "****-1234", "DEBIT CARD #1234", "ENDING IN 1234").
  */
-export function extractCardLast4(rawCardCell = "", rawDescription = "", rawMemo = "") {
+export function extractCardLast4(
+  rawCardCell = "",
+  rawDescription = "",
+  rawMemo = "",
+  knownCardLast4s = ["5182", "8167"]
+) {
   const fromCell = normalizeCardLast4(rawCardCell);
   if (fromCell) return fromCell;
 
   const combined = `${String(rawDescription || "")} ${String(rawMemo || "")}`;
   const patterns = [
-    /(?:CARD|CRD|DEBIT\s*CARD|CREDIT\s*CARD|VISA|MASTERCARD|MC)\s*(?:#|NO\.?|ENDING\s*IN)?\s*[X*•-]*(\d{4})\b/i,
-    /\b[X*•]{4,}[-\s]?(\d{4})\b/i,
+    /(?:CARD|CRD|DEBIT\s*CARD|CREDIT\s*CARD|CHECKCARD|VISA(?:\s*DDA)?|MASTERCARD|MC)\b[^0-9\n]{0,24}?[X*•#-]*(\d{4})\b/i,
+    /(?:^|[\s(/\-])[X*•]{2,}[-\s]?(\d{4})\b/i,
     /\bENDING\s*(?:IN\s*)?(\d{4})\b/i
   ];
   for (const re of patterns) {
     const m = combined.match(re);
     if (m && m[1]) return m[1];
+  }
+
+  // Fallback: match any configured household card last-4 (e.g. 5182, 8167) anywhere with non-digit boundaries
+  const known = Array.isArray(knownCardLast4s) ? knownCardLast4s : [];
+  for (const raw4 of known) {
+    const norm = normalizeCardLast4(raw4);
+    if (!norm) continue;
+    const re = new RegExp(`(?:^|\\D)${norm}(?:\\D|$)`);
+    if (re.test(combined)) return norm;
   }
   return null;
 }

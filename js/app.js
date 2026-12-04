@@ -59,6 +59,7 @@ let ledgerMemberFilter = "ALL";
 let ledgerAccountFilter = "ALL";
 let ledgerCardFilter = "ALL";
 let ledgerSearchQuery = "";
+let ledgerSortMode = "DATE_DESC"; // 'DATE_DESC' | 'DATE_ASC' | 'AMOUNT_DESC' | 'CARD'
 
 function usd(val) {
   const num = Number(val) || 0;
@@ -1585,9 +1586,25 @@ function renderTransactionsView(snapshot) {
       }
       return true;
     })
-    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+    .sort((a, b) => {
+      if (ledgerSortMode === "DATE_ASC") {
+        return String(a.date || "").localeCompare(String(b.date || ""));
+      }
+      if (ledgerSortMode === "AMOUNT_DESC") {
+        return (Number(b.amount) || 0) - (Number(a.amount) || 0) || String(b.date || "").localeCompare(String(a.date || ""));
+      }
+      if (ledgerSortMode === "CARD") {
+        const ca = normalizeCardLast4(a.cardLast4) || "ZZZZ";
+        const cb = normalizeCardLast4(b.cardLast4) || "ZZZZ";
+        const la = ca === "ZZZZ" ? "ZZZ Unassigned" : getCardDisplayLabel(ca, pncCards);
+        const lb = cb === "ZZZZ" ? "ZZZ Unassigned" : getCardDisplayLabel(cb, pncCards);
+        return la.localeCompare(lb) || String(b.date || "").localeCompare(String(a.date || ""));
+      }
+      return String(b.date || "").localeCompare(String(a.date || ""));
+    });
 
   const filteredSum = filtered.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const scopeTx = allTx.filter((tx) => ledgerScopeMode !== "MONTH" || String(tx.date || "").startsWith(snapshot.selectedMonth));
 
   container.innerHTML = `
     <div class="card">
@@ -1632,8 +1649,31 @@ function renderTransactionsView(snapshot) {
               (c) => `<option value="${escapeHtml(c)}" ${ledgerCategoryFilter === c ? "selected" : ""}>${escapeHtml(c)}</option>`
             ).join("")}
           </select>
+          <select id="sort-ledger" class="form-select" style="width:auto" aria-label="Sort Ledger">
+            <option value="DATE_DESC" ${ledgerSortMode === "DATE_DESC" ? "selected" : ""}>Sort: Newest</option>
+            <option value="DATE_ASC" ${ledgerSortMode === "DATE_ASC" ? "selected" : ""}>Sort: Oldest</option>
+            <option value="AMOUNT_DESC" ${ledgerSortMode === "AMOUNT_DESC" ? "selected" : ""}>Sort: Highest $</option>
+            <option value="CARD" ${ledgerSortMode === "CARD" ? "selected" : ""}>Sort: By Card</option>
+          </select>
           <button type="button" class="btn btn-primary tap-target" id="ledger-btn-add">+ Add Expense</button>
         </div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        <button type="button" class="pill ${ledgerCardFilter === "ALL" ? "pill-ok" : "pill-neutral"} pill-interactive" data-ledger-card-pill="ALL">
+          All Cards (${scopeTx.length})
+        </button>
+        ${sortedCards
+          .map((last4) => {
+            const count = scopeTx.filter((t) => normalizeCardLast4(t.cardLast4) === last4).length;
+            return `<button type="button" class="pill ${ledgerCardFilter === last4 ? "pill-ok" : "pill-neutral"} pill-interactive" data-ledger-card-pill="${escapeHtml(last4)}">
+              ${escapeHtml(getCardDisplayLabel(last4, pncCards))} (${count})
+            </button>`;
+          })
+          .join("")}
+        <button type="button" class="pill ${ledgerCardFilter === "UNASSIGNED" ? "pill-ok" : "pill-neutral"} pill-interactive" data-ledger-card-pill="UNASSIGNED">
+          Unassigned / ACH (${scopeTx.filter((t) => !normalizeCardLast4(t.cardLast4)).length})
+        </button>
       </div>
 
       <div class="data-table-wrap">
@@ -1722,6 +1762,16 @@ function renderTransactionsView(snapshot) {
   container.querySelector("#filter-ledger-category")?.addEventListener("change", (e) => {
     ledgerCategoryFilter = e.target.value;
     renderTransactionsView(store.getSnapshot());
+  });
+  container.querySelector("#sort-ledger")?.addEventListener("change", (e) => {
+    ledgerSortMode = e.target.value;
+    renderTransactionsView(store.getSnapshot());
+  });
+  container.querySelectorAll("[data-ledger-card-pill]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      ledgerCardFilter = btn.getAttribute("data-ledger-card-pill") || "ALL";
+      renderTransactionsView(store.getSnapshot());
+    });
   });
   container.querySelector("#ledger-btn-add")?.addEventListener("click", (e) => openQuickAddModal(e.currentTarget));
   container.querySelectorAll("[data-edit-tx]").forEach((btn) => {

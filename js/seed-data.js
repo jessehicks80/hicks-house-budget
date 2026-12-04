@@ -220,7 +220,7 @@ export function createInitialHouseholdSeed() {
         cadence: "monthly",
         autoPay: true,
         autoPayLabel: "Draft ACH",
-        matchKeywords: ["NEWREZ", "RATE MORTGAGE", "SHELLPOINT", "GUARANTEED RATE"],
+        matchKeywords: ["NEWREZ", "RATE MORTGAGE", "SHELLPOINT", "GUARANTEED RATE", "MTGE PAYMT", "GUARANTEED PAYMT"],
         icon: "home",
         notes: "$1,287.24 P&I (6.675% APR) + $441.08 Escrow | Prin Bal: $199,649.55",
         needsVerify: false
