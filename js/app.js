@@ -34,6 +34,15 @@ const THEMES = [
 
 const store = new HouseholdStore();
 
+const VIEW_MODE_STORAGE_KEY = "hicks_budget_view_mode_v1";
+let uiViewMode = (() => {
+  try {
+    return localStorage.getItem(VIEW_MODE_STORAGE_KEY) === "detailed" ? "detailed" : "simple";
+  } catch {
+    return "simple";
+  }
+})();
+
 let csvBatchQueue = [];
 let csvBatchActiveIdx = 0;
 let csvPreviewState = null;
@@ -116,6 +125,54 @@ function cycleTheme() {
   showToast(`Theme set to ${next.label} (saved on this device)`);
 }
 
+function applyViewModeUi() {
+  const isSimple = uiViewMode === "simple";
+  const modeIcon = document.getElementById("view-mode-icon");
+  const modeLabel = document.getElementById("view-mode-label");
+  if (modeIcon) modeIcon.innerHTML = icon(isSimple ? "sparkles" : "chart", 16);
+  if (modeLabel) modeLabel.textContent = isSimple ? "Simple View" : "Detailed View";
+
+  const kpiGrid = document.getElementById("kpi-summary-grid");
+  if (kpiGrid) kpiGrid.classList.toggle("hidden", isSimple);
+
+  const tabDash = document.getElementById("tab-btn-dashboard");
+  const tabBills = document.getElementById("tab-btn-bills");
+  const tabTx = document.getElementById("tab-btn-transactions");
+  const tabImp = document.getElementById("tab-btn-importer");
+  const mDash = document.getElementById("mnav-dashboard");
+  const mBills = document.getElementById("mnav-bills");
+  const mTx = document.getElementById("mnav-transactions");
+  const mImp = document.getElementById("mnav-importer");
+
+  if (tabDash) tabDash.innerHTML = `${icon(isSimple ? "home" : "chart", 17)}<span>${isSimple ? "Home" : "Dashboard &amp; Analytics"}</span>`;
+  if (tabBills) tabBills.innerHTML = `${icon("calendar", 17)}<span>${isSimple ? "Bills" : "Recurring Bills &amp; Paydays"}</span>`;
+  if (tabTx) tabTx.innerHTML = `${icon("receipt", 17)}<span>${isSimple ? "Spending" : "Household Ledger"}</span>`;
+  if (tabImp) {
+    tabImp.innerHTML = `${icon("fileSpreadsheet", 17)}<span>CSV Bank Importer</span>`;
+    tabImp.classList.toggle("hidden", isSimple);
+  }
+  if (mDash) mDash.innerHTML = `${icon(isSimple ? "home" : "chart", 19)}<span>${isSimple ? "Home" : "Dashboard"}</span>`;
+  if (mBills) mBills.innerHTML = `${icon("calendar", 19)}<span>Bills</span>`;
+  if (mTx) mTx.innerHTML = `${icon("receipt", 19)}<span>${isSimple ? "Spending" : "Ledger"}</span>`;
+  if (mImp) mImp.classList.toggle("hidden", isSimple);
+
+  if (isSimple && store.activeTab === "importer") {
+    store.setActiveTab("dashboard");
+  }
+}
+
+function toggleViewMode() {
+  uiViewMode = uiViewMode === "simple" ? "detailed" : "simple";
+  try {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY, uiViewMode);
+  } catch {
+    /* ignore */
+  }
+  applyViewModeUi();
+  renderApp(store.getSnapshot());
+  showToast(uiViewMode === "simple" ? "Switched to Simple View" : "Switched to Detailed View");
+}
+
 /* ========================= STATIC CHROME & GLOBAL ESCAPE ========================= */
 
 function initStaticChrome() {
@@ -123,16 +180,9 @@ function initStaticChrome() {
   document.getElementById("theme-cycler-icon").innerHTML = icon("palette", 17);
   document.getElementById("quick-add-btn-icon").innerHTML = icon("plus", 18);
 
-  document.getElementById("tab-btn-dashboard").innerHTML = `${icon("chart", 17)}<span>Dashboard &amp; Analytics</span>`;
-  document.getElementById("tab-btn-bills").innerHTML = `${icon("calendar", 17)}<span>Recurring Bills &amp; Paydays</span>`;
-  document.getElementById("tab-btn-transactions").innerHTML = `${icon("receipt", 17)}<span>Household Ledger</span>`;
-  document.getElementById("tab-btn-importer").innerHTML = `${icon("fileSpreadsheet", 17)}<span>CSV Bank Importer</span>`;
-
-  document.getElementById("mnav-dashboard").innerHTML = `${icon("chart", 19)}<span>Dashboard</span>`;
-  document.getElementById("mnav-bills").innerHTML = `${icon("calendar", 19)}<span>Bills</span>`;
   document.getElementById("mnav-quick-add").innerHTML = `${icon("plus", 21)}<span>Add</span>`;
-  document.getElementById("mnav-transactions").innerHTML = `${icon("receipt", 19)}<span>Ledger</span>`;
   document.getElementById("mnav-importer").innerHTML = `${icon("upload", 19)}<span>CSV</span>`;
+  applyViewModeUi();
 
   document.getElementById("btn-prev-month").addEventListener("click", () => {
     store.setSelectedMonth(shiftMonthKey(store.selectedMonth, -1));
@@ -140,6 +190,7 @@ function initStaticChrome() {
   document.getElementById("btn-next-month").addEventListener("click", () => {
     store.setSelectedMonth(shiftMonthKey(store.selectedMonth, 1));
   });
+  document.getElementById("btn-view-mode").addEventListener("click", toggleViewMode);
   document.getElementById("btn-theme-cycler").addEventListener("click", cycleTheme);
   document.getElementById("btn-sync-status").addEventListener("click", (e) => openSyncModal(e.currentTarget));
   document.getElementById("btn-open-quick-add").addEventListener("click", (e) => openQuickAddModal(e.currentTarget));
@@ -241,21 +292,28 @@ function renderApp(snapshot) {
     }
   });
 
+  applyViewModeUi();
   const kpiGrid = document.getElementById("kpi-summary-grid");
   if (kpiGrid) {
     kpiGrid.classList.toggle("compact-mobile-kpis", activeTab !== "dashboard");
   }
   renderAccountBalancesStrip(summary, data);
-  renderKpiCards(summary, data);
+  if (uiViewMode !== "simple") {
+    renderKpiCards(summary, data);
+  }
 
   if (activeTab === "dashboard") {
-    const prevFocusedId = document.activeElement?.id || null;
-    renderDashboardView(snapshot);
-    if (prevFocusedId && (prevFocusedId === "slider-extra-principal" || prevFocusedId === "slider-groceries-cap")) {
-      document.getElementById(prevFocusedId)?.focus();
+    if (uiViewMode === "simple") {
+      renderSimpleDashboardView(snapshot);
+    } else {
+      const prevFocusedId = document.activeElement?.id || null;
+      renderDashboardView(snapshot);
+      if (prevFocusedId && (prevFocusedId === "slider-extra-principal" || prevFocusedId === "slider-groceries-cap")) {
+        document.getElementById(prevFocusedId)?.focus();
+      }
+      if (chartRafId) cancelAnimationFrame(chartRafId);
+      chartRafId = requestAnimationFrame(() => renderDashboardCharts(snapshot));
     }
-    if (chartRafId) cancelAnimationFrame(chartRafId);
-    chartRafId = requestAnimationFrame(() => renderDashboardCharts(snapshot));
   } else if (activeTab === "bills") {
     renderBillsAndCalendarView(snapshot);
   } else if (activeTab === "transactions") {
@@ -271,6 +329,7 @@ function renderAccountBalancesStrip(summary, data) {
   const strip = document.getElementById("account-balances-strip");
   if (!strip) return;
 
+  const isSimple = uiViewMode === "simple";
   const accounts = Array.isArray(data.profile?.bankAccounts) ? data.profile.bankAccounts : [];
   const checkingAcct = accounts.find((a) => a.id === "acct-checking" || a.type === "checking") || {};
   const savingsAcct = accounts.find((a) => a.id === "acct-savings" || a.type === "savings") || {};
@@ -289,6 +348,7 @@ function renderAccountBalancesStrip(summary, data) {
       balance: summary.checkingBalance,
       updatedDate: checkingAcct.updatedDate || summary.checkingUpdatedDate,
       barVar: chkBarVar,
+      simpleSub: "Available for bills & spending",
       rightNote: `<span class="mono-num" style="color:${summary.projectedCheckingEom >= 0 ? "var(--accent-ok)" : "var(--accent-alert)"}">Chk EOM: ${usd(summary.projectedCheckingEom)}</span>`
     },
     {
@@ -297,6 +357,7 @@ function renderAccountBalancesStrip(summary, data) {
       balance: summary.savingsOnlyBalance,
       updatedDate: savingsAcct.updatedDate || summary.checkingUpdatedDate,
       barVar: "var(--chart-3, var(--accent-primary))",
+      simpleSub: "Protected savings",
       rightNote: `<span>Separate Reserve</span>`
     },
     {
@@ -305,6 +366,7 @@ function renderAccountBalancesStrip(summary, data) {
       balance: summary.growthBalance,
       updatedDate: growthAcct.updatedDate || summary.checkingUpdatedDate,
       barVar: "var(--chart-5, var(--accent-sage))",
+      simpleSub: "Long-term growth",
       rightNote: `<span>Separate Growth</span>`
     }
   ];
@@ -316,19 +378,23 @@ function renderAccountBalancesStrip(summary, data) {
         <div class="kpi-label">
           <span>${escapeHtml(c.title)}</span>
           <div style="display:flex;gap:6px;align-items:center">
-            <label class="pill pill-ok pill-interactive file-upload-label" style="cursor:pointer" title="Upload ${escapeHtml(c.title)} CSV">
-              <input type="file" accept=".csv,text/csv" data-strip-csv="${c.id}" class="sr-only" />
-              <span>Upload CSV</span>
-            </label>
-            <button type="button" class="pill pill-neutral pill-interactive" data-action="edit-bank-balance" title="Edit Account Balances">
-              Edit
+            ${
+              isSimple
+                ? ""
+                : `<label class="pill pill-ok pill-interactive file-upload-label" style="cursor:pointer" title="Upload ${escapeHtml(c.title)} CSV">
+                    <input type="file" accept=".csv,text/csv" data-strip-csv="${c.id}" class="sr-only" />
+                    <span>Upload CSV</span>
+                  </label>`
+            }
+            <button type="button" class="pill pill-neutral pill-interactive" data-action="edit-bank-balance" title="Update Account Balances">
+              ${isSimple ? "Update" : "Edit"}
             </button>
           </div>
         </div>
         <div class="kpi-value mono-num">${usd(c.balance)}</div>
         <div class="kpi-foot">
-          <span>As of ${escapeHtml(c.updatedDate || "—")}</span>
-          ${c.rightNote}
+          <span>${isSimple ? escapeHtml(c.simpleSub) : `As of ${escapeHtml(c.updatedDate || "—")}`}</span>
+          ${isSimple ? `<span>${escapeHtml(c.updatedDate || "")}</span>` : c.rightNote}
         </div>
       </article>
     `
@@ -476,6 +542,230 @@ function renderKpiCards(summary, data) {
 
   grid.querySelector('[data-action="edit-bank-balance"]')?.addEventListener("click", (e) => openBankBalanceModal(e.currentTarget));
   grid.querySelector('[data-action="edit-income"]')?.addEventListener("click", (e) => openIncomeModal(e.currentTarget));
+}
+
+/* ========================= SIMPLE HOME VIEW (CALM, PLAIN-ENGLISH) ========================= */
+
+function renderSimpleDashboardView(snapshot) {
+  const container = document.getElementById("view-dashboard");
+  const { summary } = snapshot;
+  const member = store.getDefaultMember();
+  const grocCap = summary.capProgress.find((c) => c.id === "cap-groceries") || {
+    spent: 0,
+    limit: 1100,
+    pct: 0,
+    severity: "ok"
+  };
+  const grocLeft = Math.max(0, grocCap.limit - grocCap.spent);
+  const unpaidBills = [...(summary.fixedBills || []), ...(summary.sinkingFunds || [])]
+    .filter((b) => !b.isPaid && !b.isReconciledByTx && !b.isBeforeEffectiveStart && b.effectiveAmount > 0)
+    .sort((a, b) => (a.clampedDueDay || 99) - (b.clampedDueDay || 99))
+    .slice(0, 5);
+  const recentTxs = [...(summary.monthTransactions || [])]
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+    .slice(0, 5);
+
+  const safeColor = summary.projectedCheckingEom >= 0 ? "var(--accent-ok)" : "var(--accent-alert)";
+
+  container.innerHTML = `
+    <div class="card" style="margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">
+        <div>
+          <h2 style="margin:0 0 4px;font-size:1.25rem">Hi ${escapeHtml(member)} — ${escapeHtml(summary.monthLabel)}</h2>
+          <p style="margin:0;color:var(--text-secondary);font-size:0.92rem">
+            ${
+              summary.unpaidFixedBillsRemaining > 0
+                ? `<strong class="mono-num" style="color:var(--text-primary)">${usd(summary.unpaidFixedBillsRemaining)}</strong> in bills left to pay this month`
+                : `All scheduled bills are paid for ${escapeHtml(summary.monthLabel)}!`
+            }
+            • Estimated Checking left after bills:
+            <strong class="mono-num" style="color:${safeColor}">${usd(summary.projectedCheckingEom)}</strong>
+          </p>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary tap-target" id="simple-btn-quick-add" style="min-height:48px;padding:0 18px;font-size:0.95rem">
+            ${icon("plus", 18)} <span>Log a Purchase</span>
+          </button>
+          <button type="button" class="btn tap-target" data-goto-tab="bills" style="min-height:48px">
+            ${icon("calendar", 17)} <span>See All Bills</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="dashboard-grid-2">
+      <!-- Groceries & Household Simple Budget -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${icon("shoppingBag", 18)} Groceries &amp; Household</h2>
+            <p class="card-subtitle">${usd(grocCap.spent)} spent of ${usd(grocCap.limit)} monthly budget</p>
+          </div>
+          <span class="pill ${grocCap.severity === "alert" ? "pill-alert" : grocCap.severity === "warn" ? "pill-warn" : "pill-ok"}">
+            ${usd(grocLeft)} left
+          </span>
+        </div>
+        <div class="progress-track" style="height:12px">
+          <div class="progress-fill ${grocCap.severity}" style="width:${Math.min(100, grocCap.pct)}%"></div>
+        </div>
+        <div style="margin-top:10px;font-size:0.84rem;color:var(--text-secondary)">
+          ${
+            grocCap.spent <= grocCap.limit
+              ? `You have <strong style="color:var(--text-primary)">${usd(grocLeft)}</strong> left for groceries and household items this month.`
+              : `Over budget by <strong style="color:var(--accent-alert)">${usd(grocCap.spent - grocCap.limit)}</strong> this month.`
+          }
+        </div>
+      </div>
+
+      <!-- Upcoming Unpaid Bills -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${icon("calendar", 18)} Bills Coming Up</h2>
+            <p class="card-subtitle">${unpaidBills.length === 0 ? "Nothing left unpaid!" : "Tap Mark Paid when a bill clears"}</p>
+          </div>
+          <button type="button" class="btn btn-sm tap-target" data-goto-tab="bills">All Bills</button>
+        </div>
+        ${
+          unpaidBills.length === 0
+            ? `<div style="padding:14px 0;color:var(--text-secondary);font-size:0.9rem">All bills for ${escapeHtml(summary.monthLabel)} are marked paid.</div>`
+            : `<div style="display:flex;flex-direction:column;gap:8px">
+                ${unpaidBills
+                  .map(
+                    (b) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg-elevated);padding:10px 12px;border-radius:12px">
+                    <div style="min-width:0">
+                      <div style="font-weight:700;font-size:0.92rem">${escapeHtml(b.name)}</div>
+                      <div style="font-size:0.76rem;color:var(--text-secondary)">${b.clampedDueDay ? `Due ${ordinal(b.clampedDueDay)}` : "Monthly"}</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+                      <span class="mono-num" style="font-weight:800">${usd(b.effectiveAmount)}</span>
+                      <button type="button" class="btn btn-sm btn-primary tap-target" data-mark-paid="${b.id}">Mark Paid</button>
+                    </div>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>`
+        }
+      </div>
+    </div>
+
+    <div class="dashboard-grid-2" style="margin-top:16px">
+      <!-- Recent Purchases -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${icon("receipt", 18)} Recent Purchases</h2>
+            <p class="card-subtitle">Latest household spending in ${escapeHtml(summary.monthLabel)}</p>
+          </div>
+          <button type="button" class="btn btn-sm tap-target" data-goto-tab="transactions">See All</button>
+        </div>
+        ${
+          recentTxs.length === 0
+            ? `<div style="padding:14px 0;color:var(--text-secondary);font-size:0.9rem">No purchases logged yet this month. Tap <strong>Log a Purchase</strong> above to add one!</div>`
+            : `<div style="display:flex;flex-direction:column;gap:8px">
+                ${recentTxs
+                  .map(
+                    (tx) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg-elevated);padding:10px 12px;border-radius:12px">
+                    <div style="min-width:0">
+                      <div style="font-weight:700;font-size:0.9rem">${escapeHtml(tx.merchant)}</div>
+                      <div style="font-size:0.76rem;color:var(--text-secondary)">${escapeHtml(tx.date)} • ${escapeHtml(tx.loggedBy || "Jesse")}</div>
+                    </div>
+                    <span class="mono-num" style="font-weight:800">${usd(tx.amount)}</span>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>`
+        }
+      </div>
+
+      <!-- Plain-English Gemini Helper -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${icon("sparkles", 18)} Ask a Question</h2>
+            <p class="card-subtitle">Ask anything about our bills or spending in plain English</p>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+          <button type="button" class="pill pill-neutral pill-interactive" data-gemini-preset="Are all our bills covered before the next paycheck?">Are bills covered?</button>
+          <button type="button" class="pill pill-neutral pill-interactive" data-gemini-preset="How much have we spent on Groceries & Household this month?">Groceries total</button>
+          <button type="button" class="pill pill-neutral pill-interactive" data-gemini-preset="What bills are still unpaid this month?">Unpaid bills</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input type="text" id="input-gemini-prompt" class="form-input" style="flex:1;min-width:180px" placeholder="e.g. How much did we spend at Kroger?" value="${escapeHtml(geminiLastPrompt)}" aria-label="Ask a question" />
+          <button type="button" class="btn btn-primary tap-target" id="btn-ask-gemini">
+            ${icon("sparkles", 16)} <span>Ask</span>
+          </button>
+        </div>
+        <div id="gemini-response-box" class="${geminiLastAnswer ? "" : "hidden"}" style="margin-top:12px;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 14px;font-size:0.88rem;line-height:1.5;white-space:pre-wrap">${escapeHtml(geminiLastAnswer)}</div>
+      </div>
+    </div>
+  `;
+
+  container.querySelector("#simple-btn-quick-add")?.addEventListener("click", (e) => {
+    openQuickAddModal(e.currentTarget);
+  });
+  container.querySelectorAll("[data-goto-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => store.setActiveTab(btn.getAttribute("data-goto-tab")));
+  });
+  container.querySelectorAll("[data-mark-paid]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      store.toggleBillPaid(btn.getAttribute("data-mark-paid"), snapshot.selectedMonth);
+      showToast("Marked bill as paid!");
+    });
+  });
+
+  const geminiInput = container.querySelector("#input-gemini-prompt");
+  const geminiBtn = container.querySelector("#btn-ask-gemini");
+  const geminiBox = container.querySelector("#gemini-response-box");
+
+  const runSimpleGemini = async (q) => {
+    const prompt = String(q || geminiInput?.value || "").trim();
+    if (!prompt) {
+      showToast("Type a question first.");
+      return;
+    }
+    geminiLastPrompt = prompt;
+    if (geminiInput) geminiInput.value = prompt;
+    if (geminiBtn) {
+      geminiBtn.disabled = true;
+      geminiBtn.querySelector("span").textContent = "Thinking...";
+    }
+    if (geminiBox) {
+      geminiBox.classList.remove("hidden");
+      geminiBox.textContent = "Checking your household budget...";
+    }
+    try {
+      const answer = await store.askGemini(prompt);
+      geminiLastAnswer = answer;
+      if (geminiBox) geminiBox.textContent = answer;
+    } catch (err) {
+      const msg = err?.message || "Could not reach Gemini.";
+      geminiLastAnswer = `Error: ${msg}`;
+      if (geminiBox) geminiBox.textContent = geminiLastAnswer;
+      showToast(msg);
+    } finally {
+      if (geminiBtn) {
+        geminiBtn.disabled = false;
+        geminiBtn.querySelector("span").textContent = "Ask";
+      }
+    }
+  };
+
+  geminiBtn?.addEventListener("click", () => runSimpleGemini());
+  geminiInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runSimpleGemini();
+    }
+  });
+  container.querySelectorAll("[data-gemini-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => runSimpleGemini(btn.getAttribute("data-gemini-preset")));
+  });
 }
 
 /* ========================= DASHBOARD VIEW ========================= */
