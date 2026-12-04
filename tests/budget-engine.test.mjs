@@ -17,6 +17,7 @@ import {
   parseCenterPointEmailStatement
 } from "../js/scheduler.js";
 import { analyzeCsvStatement, decipherCsvAccount } from "../js/csv-importer.js";
+import { mapSimplefinPayloadToHousehold } from "../js/simplefin-sync.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -292,6 +293,61 @@ test("Batch CSV Account Deciphering (Filename & Content Cues for Checking, Savin
     "acct-checking"
   );
 });
+
+test("SimpleFIN Bridge 3-Account Mapper (Checking, Savings, Growth + Dedupe + Scope Guard)", () => {
+  const samplePayload = {
+    errors: [],
+    accounts: [
+      {
+        id: "sf-spend",
+        name: "Virtual Wallet Spend",
+        org: { name: "PNC Bank" },
+        balance: "2150.45",
+        "balance-date": 1796000000,
+        transactions: [
+          { id: "tx1", posted: 1795900000, amount: "-84.20", description: "DEBIT CARD PURCHASE KROGER CARD 1234" },
+          { id: "tx2", posted: 1795900000, amount: "-40.00", description: "LAYZY LOUNGE MERCH" },
+          { id: "tx3", posted: 1795900000, amount: "2250.00", description: "PAYROLL DIRECT DEPOSIT" }
+        ]
+      },
+      {
+        id: "sf-res",
+        name: "Virtual Wallet Reserve Savings",
+        org: { name: "PNC Bank" },
+        balance: "3100.00",
+        "balance-date": 1796000000,
+        transactions: []
+      },
+      {
+        id: "sf-gro",
+        name: "Virtual Wallet Growth",
+        org: { name: "PNC Bank" },
+        balance: "6400.00",
+        "balance-date": 1796000000,
+        transactions: []
+      }
+    ]
+  };
+
+  const mapped = mapSimplefinPayloadToHousehold(samplePayload, [
+    { id: "existing", simplefinTxId: "sf-sf-spend-dup", date: "2026-11-01", amount: 10, merchant: "Test" }
+  ]);
+
+  assert.equal(mapped.matchedAccounts.length, 3);
+  assert.equal(mapped.matchedAccounts[0].targetAccountId, "acct-checking");
+  assert.equal(mapped.matchedAccounts[0].balance, 2150.45);
+  assert.equal(mapped.matchedAccounts[1].targetAccountId, "acct-savings");
+  assert.equal(mapped.matchedAccounts[1].balance, 3100.00);
+  assert.equal(mapped.matchedAccounts[2].targetAccountId, "acct-growth");
+  assert.equal(mapped.matchedAccounts[2].balance, 6400.00);
+  assert.equal(mapped.parsedTransactions.length, 1);
+  assert.equal(mapped.parsedTransactions[0].category, "Groceries & Household");
+  assert.equal(mapped.parsedTransactions[0].cleanMerchant, "KROGER");
+  assert.equal(mapped.parsedTransactions[0].cardLast4, "1234");
+  assert.equal(mapped.parsedTransactions[0].accountId, "acct-checking");
+  assert.equal(mapped.excludedCount, 1); // Layzy Lounge blocked
+});
+
 
 
 

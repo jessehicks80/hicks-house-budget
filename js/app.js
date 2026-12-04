@@ -21,6 +21,7 @@ import {
   formatUsDate
 } from "./scheduler.js";
 import { analyzeCsvStatement, decipherCsvAccount } from "./csv-importer.js";
+import { mapSimplefinPayloadToHousehold } from "./simplefin-sync.js";
 import { HouseholdStore } from "./store.js";
 import { renderDashboardCharts } from "./charts.js";
 
@@ -1444,6 +1445,9 @@ function renderCsvImporterView(snapshot) {
           <p class="card-subtitle">Auto-detects columns &amp; Running Balance • Reconciles paid bills • Guards against business accounts</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary tap-target" id="btn-importer-simplefin">
+            ${icon("refreshCw", 16)} <span>Live Bank Sync (SimpleFIN)</span>
+          </button>
           <button type="button" class="btn tap-target" id="btn-importer-bank-balance">
             ${icon("wallet", 16)} <span>Set / Upload Bank Balance</span>
           </button>
@@ -1508,6 +1512,7 @@ function renderCsvImporterView(snapshot) {
     }
   };
 
+  container.querySelector("#btn-importer-simplefin")?.addEventListener("click", (e) => openSimplefinModal(e.currentTarget));
   container.querySelector("#btn-importer-bank-balance")?.addEventListener("click", (e) => openBankBalanceModal(e.currentTarget));
 
   dropzone.addEventListener("dragover", (e) => {
@@ -2741,9 +2746,14 @@ function openBankBalanceModal(triggerEl = null) {
 
   showModalHtml(
     `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap">
       <h3 style="margin:0;font-size:1.08rem">${icon("wallet", 18)} Household Bank Account Balances</h3>
-      <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
+      <div style="display:flex;gap:6px;align-items:center">
+        <button type="button" class="btn btn-sm btn-sage tap-target" id="btn-bank-simplefin">
+          ${icon("refreshCw", 14)} <span>Live Sync</span>
+        </button>
+        <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
+      </div>
     </div>
 
     <p style="font-size:0.82rem;color:var(--text-secondary);margin-top:0">
@@ -2898,6 +2908,10 @@ function openBankBalanceModal(triggerEl = null) {
   wireCsvReader("#bank-bal-csv-savings", savInput, savDateInput, "Savings");
   wireCsvReader("#bank-bal-csv-growth", groInput, groDateInput, "Growth");
 
+  root.querySelector("#btn-bank-simplefin")?.addEventListener("click", () => {
+    openSimplefinModal(triggerEl);
+  });
+
   root.querySelector("#bank-save-btn").addEventListener("click", async () => {
     await store.updateBankAccounts([
       {
@@ -2924,6 +2938,165 @@ function openBankBalanceModal(triggerEl = null) {
     ]);
     closeModal();
     showToast("Household bank balances updated!");
+  });
+}
+
+/* 4b. SimpleFIN Bridge Live Bank Sync Modal */
+function openSimplefinModal(triggerEl = null) {
+  const snap = store.getSnapshot();
+  const savedUrl = snap.data.profile?.simplefinProxyUrl || "";
+  let sfRawPayload = null;
+  let sfMapped = null;
+  let accountIdOverrides = {};
+
+  showModalHtml(
+    `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3 style="margin:0;font-size:1.08rem">${icon("refreshCw", 18)} Live Bank Sync (SimpleFIN Bridge)</h3>
+      <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
+    </div>
+
+    <p style="font-size:0.82rem;color:var(--text-secondary);margin-top:0">
+      Connects to your SimpleFIN Cloudflare Worker relay to pull live <strong>Checking (Main)</strong>, <strong>Savings</strong>, and <strong>Growth</strong> balances and recent posted transactions.
+    </p>
+
+    <div class="form-grid-2" style="margin-bottom:12px">
+      <div class="form-field">
+        <label for="sf-proxy-url">SimpleFIN Worker URL</label>
+        <input type="url" id="sf-proxy-url" class="form-input" placeholder="https://simplefin-relay.<your-subdomain>.workers.dev" value="${escapeHtml(savedUrl)}" />
+      </div>
+      <div class="form-field">
+        <label for="sf-days-back">Lookback Window</label>
+        <select id="sf-days-back" class="form-select">
+          <option value="7">Last 7 days</option>
+          <option value="14" selected>Last 14 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <button type="button" class="btn btn-primary tap-target" id="sf-fetch-btn" style="flex:1;min-width:200px">
+        ${icon("refreshCw", 16)} <span>Fetch Live Balances &amp; Transactions</span>
+      </button>
+    </div>
+
+    <div id="sf-results-area" style="font-size:0.84rem;color:var(--text-secondary)">
+      ${
+        savedUrl
+          ? "Click <strong>Fetch Live Balances &amp; Transactions</strong> to pull the latest numbers from SimpleFIN."
+          : "Paste your Cloudflare Worker URL above (saved to your household profile across devices)."
+      }
+    </div>
+  `,
+    triggerEl
+  );
+
+  const root = document.getElementById("modal-root");
+  const urlInput = root.querySelector("#sf-proxy-url");
+  const daysSelect = root.querySelector("#sf-days-back");
+  const fetchBtn = root.querySelector("#sf-fetch-btn");
+  const resultsEl = root.querySelector("#sf-results-area");
+
+  const renderPreview = () => {
+    if (!sfRawPayload) return;
+    const latestSnap = store.getSnapshot();
+    sfMapped = mapSimplefinPayloadToHousehold(
+      sfRawPayload,
+      latestSnap.data.transactions,
+      latestSnap.data.obligations,
+      accountIdOverrides
+    );
+
+    const errBanner = sfMapped.errors.length
+      ? `<div style="background:color-mix(in srgb, var(--accent-warn) 15%, var(--bg-elevated));border:1px solid var(--accent-warn);padding:10px;border-radius:10px;margin-bottom:10px;color:var(--text-primary)">
+          SimpleFIN notices: ${sfMapped.errors.map((e) => escapeHtml(String(e))).join("; ")}
+        </div>`
+      : "";
+
+    const acctsHtml = sfMapped.matchedAccounts
+      .map(
+        (a) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+          <div>
+            <div style="font-weight:700;color:var(--text-primary)">${escapeHtml(a.sfName)}</div>
+            <div style="font-size:0.74rem;color:var(--text-secondary)">${escapeHtml(a.orgName)} • As of ${escapeHtml(a.balanceIsoDate)} • ${a.txCount} raw tx</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <strong class="mono-num" style="font-size:1rem;color:var(--accent-ok)">${usd(a.balance)}</strong>
+            <select class="form-select" data-sf-map="${escapeHtml(a.sfId)}" style="width:auto;padding:4px 8px;font-size:0.78rem">
+              <option value="">(Ignore)</option>
+              <option value="acct-checking" ${a.targetAccountId === "acct-checking" ? "selected" : ""}>Checking (Main)</option>
+              <option value="acct-savings" ${a.targetAccountId === "acct-savings" ? "selected" : ""}>Savings</option>
+              <option value="acct-growth" ${a.targetAccountId === "acct-growth" ? "selected" : ""}>Growth</option>
+            </select>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    resultsEl.innerHTML = `
+      ${errBanner}
+      <div style="margin-bottom:8px;font-weight:700;color:var(--text-primary)">Matched Bank Accounts (${sfMapped.matchedAccounts.length})</div>
+      ${acctsHtml || `<div style="padding:10px">No accounts returned by SimpleFIN.</div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 12px">
+        <span class="pill pill-ok">${sfMapped.parsedTransactions.length} New Expense Tx</span>
+        <span class="pill pill-warn">${sfMapped.duplicateCount} Duplicates Skipped</span>
+        <span class="pill pill-neutral">${sfMapped.excludedCount} Credits/Business Excluded</span>
+      </div>
+      <button type="button" class="btn btn-primary tap-target" id="sf-apply-btn" style="width:100%">
+        ${icon("check", 18)} <span>Apply Live Balances &amp; Import ${sfMapped.parsedTransactions.length} Transactions</span>
+      </button>
+    `;
+
+    resultsEl.querySelectorAll("[data-sf-map]").forEach((sel) => {
+      sel.addEventListener("change", (e) => {
+        const sfId = sel.getAttribute("data-sf-map");
+        accountIdOverrides[sfId] = e.target.value || null;
+        renderPreview();
+      });
+    });
+
+    resultsEl.querySelector("#sf-apply-btn")?.addEventListener("click", async () => {
+      let updatedAccts = 0;
+      for (const a of sfMapped.matchedAccounts) {
+        if (a.targetAccountId) {
+          await store.setBankAccountBalance(a.targetAccountId, a.balance, a.balanceIsoDate);
+          updatedAccts++;
+        }
+      }
+      const imported = sfMapped.parsedTransactions.length
+        ? await store.batchImportTransactions(sfMapped.parsedTransactions, store.getDefaultMember(), null, "acct-checking")
+        : 0;
+      closeModal();
+      showToast(`Synced ${updatedAccts} account balance${updatedAccts === 1 ? "" : "s"} & imported ${imported} transaction${imported === 1 ? "" : "s"}!`);
+    });
+  };
+
+  fetchBtn.addEventListener("click", async () => {
+    const cleanUrl = urlInput.value.trim().replace(/\/+$/, "");
+    if (!cleanUrl) {
+      showToast("Please paste your SimpleFIN Cloudflare Worker URL.");
+      return;
+    }
+    fetchBtn.disabled = true;
+    fetchBtn.querySelector("span").textContent = "Syncing with PNC via SimpleFIN...";
+    resultsEl.textContent = "Connecting to SimpleFIN relay...";
+    try {
+      if (cleanUrl !== savedUrl) {
+        await store.updateSimplefinProxyUrl(cleanUrl);
+      }
+      sfRawPayload = await store.fetchSimplefinRaw(cleanUrl, Number(daysSelect.value || 14));
+      renderPreview();
+    } catch (err) {
+      const msg = err?.message || "SimpleFIN sync failed.";
+      resultsEl.innerHTML = `<div style="color:var(--accent-alert)">${escapeHtml(msg)}</div>`;
+      showToast(msg);
+    } finally {
+      fetchBtn.disabled = false;
+      fetchBtn.querySelector("span").textContent = "Fetch Live Balances & Transactions";
+    }
   });
 }
 

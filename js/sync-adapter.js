@@ -573,6 +573,28 @@ export class HouseholdSyncAdapter {
     return result.response.text();
   }
 
+  async fetchSimplefinAccounts(proxyUrl, days = 14) {
+    const cleanUrl = String(proxyUrl || "").trim().replace(/\/+$/, "");
+    if (!cleanUrl) {
+      throw new Error("Enter your SimpleFIN Cloudflare Worker URL first.");
+    }
+    if (!this.authUser || !this.fb?.auth?.currentUser) {
+      throw new Error("Sign in with Google (Jesse or Laurie) to sync live bank balances.");
+    }
+    const idToken = await this.fb.auth.currentUser.getIdToken();
+    const res = await fetch(`${cleanUrl}?days=${encodeURIComponent(String(days))}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${idToken}`
+      }
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || `SimpleFIN relay returned HTTP ${res.status}`);
+    }
+    return data;
+  }
+
   disposeListeners() {
     this.unsubscribers.forEach((u) => {
       try { u(); } catch { /* noop */ }

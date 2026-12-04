@@ -707,7 +707,8 @@ export class HouseholdStore {
         cardLast4,
         loggedBy: effectiveMember,
         loggedByEmail: this.syncStatus?.authUser?.email || null,
-        source: "csv_import",
+        source: row.simplefinTxId ? "simplefin_sync" : "csv_import",
+        ...(row.simplefinTxId ? { simplefinTxId: row.simplefinTxId } : {}),
         linkedBillId: row.matchedBillId || null,
         notes: row.notes || "CSV Bank Statement Import",
         fingerprint: row.fingerprint,
@@ -863,6 +864,23 @@ export class HouseholdStore {
       .join("\n");
 
     return this.adapter.askGemini(cleanQ, systemContext);
+  }
+
+  async updateSimplefinProxyUrl(proxyUrl) {
+    const clean = String(proxyUrl || "").trim().replace(/\/+$/, "");
+    this.data.profile.simplefinProxyUrl = clean;
+    this.data.profile.updatedAt = new Date().toISOString();
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "simplefinProxyUrl",
+      value: clean
+    });
+    this._notify();
+    return clean;
+  }
+
+  async fetchSimplefinRaw(proxyUrl, days = 14) {
+    return this.adapter.fetchSimplefinAccounts(proxyUrl || this.data.profile?.simplefinProxyUrl, days);
   }
 
   async resetDemoData() {

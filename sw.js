@@ -1,4 +1,4 @@
-const CACHE_NAME = "hicks-budget-pwa-v14";
+const CACHE_NAME = "hicks-budget-pwa-v15";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -12,6 +12,7 @@ const APP_SHELL_ASSETS = [
   "./js/store.js",
   "./js/sync-adapter.js",
   "./js/csv-importer.js",
+  "./js/simplefin-sync.js",
   "./js/charts.js",
   "./vendor/chart.umd.min.js",
   "./vendor/icons.js",
