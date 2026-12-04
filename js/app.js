@@ -24,6 +24,13 @@ import { analyzeCsvStatement, decipherCsvAccount } from "./csv-importer.js";
 import { mapSimplefinPayloadToHousehold } from "./simplefin-sync.js";
 import { HouseholdStore } from "./store.js";
 import { renderDashboardCharts } from "./charts.js";
+import {
+  AVATAR_BADGES,
+  normalizeGamificationState,
+  getLevelInfo,
+  getUnlockedPerks,
+  computeNoSpendPunchCard
+} from "./rewards.js";
 
 const THEMES = [
   { id: "lofi-cozy", label: "Lo-Fi Cozy", metaColor: "#1C1714" },
@@ -32,7 +39,8 @@ const THEMES = [
   { id: "midnight-slate", label: "Midnight Slate", metaColor: "#0F172A" },
   { id: "obsidian-mono", label: "Obsidian Monochrome", metaColor: "#0D0D0D" },
   { id: "arcade-neon", label: "Layzy Arcade", metaColor: "#110E1F" },
-  { id: "cedar-cabin", label: "Cedar & Pine", metaColor: "#121A16" }
+  { id: "cedar-cabin", label: "Cedar & Pine", metaColor: "#121A16" },
+  { id: "gold-luxe", label: "24K Gold Vault", metaColor: "#0E0B07", secret: true }
 ];
 
 const store = new HouseholdStore();
@@ -121,12 +129,39 @@ function applyTheme(themeId) {
   renderDashboardCharts(store.getSnapshot());
 }
 
+function getAvailableThemes() {
+  const perks = getUnlockedPerks(store.data?.profile?.gamification);
+  return THEMES.filter((t) => !t.secret || perks.secretThemeUnlocked);
+}
+
 function cycleTheme() {
+  const pool = getAvailableThemes();
   const cur = document.documentElement.getAttribute("data-theme") || "lofi-cozy";
-  const idx = THEMES.findIndex((t) => t.id === cur);
-  const next = THEMES[(idx + 1) % THEMES.length];
+  const idx = pool.findIndex((t) => t.id === cur);
+  const next = pool[(idx + 1) % pool.length];
   applyTheme(next.id);
   showToast(`Theme set to ${next.label} (saved on this device)`);
+}
+
+function launchCelebrationConfetti() {
+  const g = normalizeGamificationState(store.data?.profile?.gamification);
+  if (!g.celebrationsEnabled) return;
+  const burst = document.createElement("div");
+  burst.className = "confetti-burst";
+  const colors = ["var(--accent-primary)", "var(--accent-ok)", "var(--accent-warn)", "#FF6EC7", "#38BDF8"];
+  for (let i = 0; i < 24; i++) {
+    const piece = document.createElement("span");
+    piece.className = "confetti-piece";
+    const angle = (Math.PI * 2 * i) / 24 + (Math.random() - 0.5) * 0.35;
+    const dist = 90 + Math.random() * 190;
+    piece.style.setProperty("--dx", `${Math.round(Math.cos(angle) * dist)}px`);
+    piece.style.setProperty("--dy", `${Math.round(Math.sin(angle) * dist - 40)}px`);
+    piece.style.setProperty("--rot", `${Math.round((Math.random() - 0.5) * 540)}deg`);
+    piece.style.background = colors[i % colors.length];
+    burst.appendChild(piece);
+  }
+  document.body.appendChild(burst);
+  setTimeout(() => burst.remove(), 1400);
 }
 
 function applyViewModeUi() {
@@ -195,6 +230,7 @@ function initStaticChrome() {
   document.getElementById("btn-next-month").addEventListener("click", () => {
     store.setSelectedMonth(shiftMonthKey(store.selectedMonth, 1));
   });
+  document.getElementById("btn-rewards-pill")?.addEventListener("click", (e) => openRewardsModal(e.currentTarget));
   document.getElementById("btn-view-mode").addEventListener("click", toggleViewMode);
   document.getElementById("btn-theme-cycler").addEventListener("click", cycleTheme);
   document.getElementById("btn-sync-status").addEventListener("click", (e) => openSyncModal(e.currentTarget));
@@ -224,6 +260,16 @@ function renderApp(snapshot) {
   const { activeTab, syncStatus, summary, data } = snapshot;
 
   document.getElementById("header-month-label").textContent = summary.monthLabel;
+
+  const rewardsPillEl = document.getElementById("rewards-pill-label");
+  if (rewardsPillEl) {
+    const g = normalizeGamificationState(data.profile?.gamification);
+    const lvl = getLevelInfo(g.xpTotal);
+    const member = store.getDefaultMember();
+    const badgeId = g.selectedBadgeByMember?.[member] || "sloth";
+    const badge = AVATAR_BADGES.find((b) => b.id === badgeId) || AVATAR_BADGES[0];
+    rewardsPillEl.textContent = `${badge.emoji} 🔥 ${g.streak}d • Lv ${lvl.level} • ${g.xpTotal} XP`;
+  }
 
   const syncIconEl = document.getElementById("sync-status-icon");
   const syncLabelEl = document.getElementById("sync-status-label");
@@ -549,6 +595,91 @@ function renderKpiCards(summary, data) {
   grid.querySelector('[data-action="edit-income"]')?.addEventListener("click", (e) => openIncomeModal(e.currentTarget));
 }
 
+function renderRewardsDashboardCard(snapshot) {
+  const g = normalizeGamificationState(snapshot.data.profile?.gamification);
+  const perks = getUnlockedPerks(g);
+  const lvl = perks.levelInfo;
+  const checkedInToday = g.lastCheckinDate === snapshot.todayIso;
+  const punch = computeNoSpendPunchCard(
+    snapshot.data.transactions || [],
+    snapshot.data.obligations || [],
+    snapshot.todayIso,
+    14
+  );
+  const jBadge = AVATAR_BADGES.find((b) => b.id === (g.selectedBadgeByMember?.Jesse || "sloth")) || AVATAR_BADGES[0];
+  const lBadge = AVATAR_BADGES.find((b) => b.id === (g.selectedBadgeByMember?.Laurie || "spark")) || AVATAR_BADGES[1];
+
+  return `
+    <div class="card" style="margin-top:16px">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">🏆 Daily Streak &amp; No-Spend Punch Card</h2>
+          <p class="card-subtitle">
+            Level <strong>${lvl.level}</strong> (${g.xpTotal} XP • ${lvl.xpToNext} XP to Lv ${lvl.level + 1})
+            • Streak: <strong>🔥 ${g.streak} day${g.streak === 1 ? "" : "s"}</strong>
+            ${perks.secretThemeUnlocked ? ' • <span style="color:var(--accent-ok)">24K Gold Vault Unlocked!</span>' : " • Unlock Secret Theme at Lv 5 / 7d streak"}
+          </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn ${checkedInToday ? "btn-sm" : "btn-primary"} tap-target" id="btn-daily-checkin" ${checkedInToday ? "disabled" : ""}>
+            ${checkedInToday ? "✓ Checked In Today (+15 XP)" : "⚡ Check In Today (+15 XP)"}
+          </button>
+          <button type="button" class="btn btn-sm tap-target" id="btn-open-rewards-modal">
+            Badges &amp; 30-Day Card
+          </button>
+        </div>
+      </div>
+
+      <div class="progress-track" style="height:8px;margin-bottom:10px">
+        <div class="progress-fill ok" style="width:${lvl.pct}%"></div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:0.8rem;color:var(--text-secondary);margin-bottom:10px">
+        <span>${jBadge.emoji} Jesse: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Jesse || 0} XP</strong> • ${lBadge.emoji} Laurie: <strong class="mono-num" style="color:var(--text-primary)">${g.xpByMember.Laurie || 0} XP</strong></span>
+        <span>🛡️ 1-Day Weekend Grace Active • 14-Day No-Spend: <strong style="color:var(--accent-ok)">${punch.noSpendCount}/${punch.totalDays} days</strong></span>
+      </div>
+
+      <div class="punch-grid">
+        ${punch.cells
+          .map(
+            (c) => `
+          <button type="button" class="punch-cell ${c.isNoSpend ? "no-spend" : ""} ${c.isToday ? "today" : ""}" data-punch-info="${escapeHtml(
+              `${c.weekday} ${c.iso.slice(5)}: ${c.isNoSpend ? "No-Spend Day! ($0 discretionary)" : `${usd(c.discretionarySpend)} discretionary spend`}`
+            )}">
+            <span style="font-size:0.65rem;opacity:0.8">${c.weekday}</span>
+            <strong class="mono-num">${c.dayNum}</strong>
+            <span>${c.isNoSpend ? "⭐" : usd(c.discretionarySpend).replace(".00", "")}</span>
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+}
+
+function bindRewardsDashboardEvents(container) {
+  container.querySelector("#btn-daily-checkin")?.addEventListener("click", async () => {
+    const res = await store.checkInToday("Daily Check-In");
+    if (res.awardedXp > 0) {
+      launchCelebrationConfetti();
+      showToast(
+        res.graceUsed
+          ? `+${res.awardedXp} XP! Weekend Grace saved your streak (🔥 ${res.gamification.streak}d)!`
+          : res.leveledUp
+          ? `LEVEL UP! Lv ${res.newLevel} reached (+${res.awardedXp} XP)!`
+          : `+${res.awardedXp} XP! Daily streak: 🔥 ${res.gamification.streak}d`
+      );
+    }
+  });
+  container.querySelector("#btn-open-rewards-modal")?.addEventListener("click", (e) => openRewardsModal(e.currentTarget));
+  container.querySelectorAll("[data-punch-info]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      showToast(btn.getAttribute("data-punch-info"));
+    });
+  });
+}
+
 /* ========================= SIMPLE HOME VIEW (CALM, PLAIN-ENGLISH) ========================= */
 
 function renderSimpleDashboardView(snapshot) {
@@ -666,6 +797,8 @@ function renderSimpleDashboardView(snapshot) {
       </div>
     </div>
 
+    ${renderRewardsDashboardCard(snapshot)}
+
     <div class="dashboard-grid-2" style="margin-top:16px">
       <!-- Recent Purchases -->
       <div class="card">
@@ -721,6 +854,8 @@ function renderSimpleDashboardView(snapshot) {
     </div>
   `;
 
+  bindRewardsDashboardEvents(container);
+
   container.querySelector("#simple-btn-quick-add")?.addEventListener("click", (e) => {
     openQuickAddModal(e.currentTarget);
   });
@@ -731,13 +866,21 @@ function renderSimpleDashboardView(snapshot) {
     btn.addEventListener("click", () => store.setActiveTab(btn.getAttribute("data-goto-tab")));
   });
   container.querySelectorAll("[data-mark-paid]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const bId = btn.getAttribute("data-mark-paid");
-      store.toggleBillPaid(bId, snapshot.selectedMonth);
-      showToast("Marked bill as paid!", "Undo", () => {
-        store.toggleBillPaid(bId, snapshot.selectedMonth);
-        showToast("Restored bill to unpaid");
-      });
+      const res = await store.toggleBillPaid(bId, snapshot.selectedMonth);
+      if (res?.awardedXp > 0) {
+        launchCelebrationConfetti();
+        showToast(`Bill paid on time! +${res.awardedXp} XP${res.leveledUp ? ` • LEVEL ${res.newLevel}!` : ""}`, "Undo", () => {
+          store.toggleBillPaid(bId, snapshot.selectedMonth);
+          showToast("Restored bill to unpaid");
+        });
+      } else {
+        showToast("Marked bill as paid!", "Undo", () => {
+          store.toggleBillPaid(bId, snapshot.selectedMonth);
+          showToast("Restored bill to unpaid");
+        });
+      }
     });
   });
 
@@ -1087,6 +1230,8 @@ function renderDashboardView(snapshot) {
       }
     </div>
 
+    ${renderRewardsDashboardCard(snapshot)}
+
     <!-- Ask Gemini — Household Budget Assistant (Firebase AI Logic) -->
     <div class="card" style="margin-top:16px">
       <div class="card-header">
@@ -1115,6 +1260,8 @@ function renderDashboardView(snapshot) {
       <div id="gemini-response-box" class="${geminiLastAnswer ? "" : "hidden"}" style="margin-top:12px;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 14px;font-size:0.88rem;line-height:1.5;white-space:pre-wrap">${escapeHtml(geminiLastAnswer)}</div>
     </div>
   `;
+
+  bindRewardsDashboardEvents(container);
 
   // Smooth slider drag: update readout in-place on `input`, commit store only on `change` (UX-2 fix!)
   const grocSlider = container.querySelector("#slider-groceries-cap");
@@ -2605,7 +2752,12 @@ function openQuickAddModal(triggerEl = null) {
       return;
     }
     closeModal();
-    showToast(`Logged ${usd(val)} (${selectedMember})`);
+    if (result?.awardedXp > 0) {
+      launchCelebrationConfetti();
+      showToast(`Logged ${usd(val)} (${selectedMember}) • +${result.awardedXp} XP${result.leveledUp ? ` • LEVEL ${result.newLevel}!` : ""}`);
+    } else {
+      showToast(`Logged ${usd(val)} (${selectedMember})`);
+    }
   });
 }
 
@@ -2692,7 +2844,7 @@ function openEditTransactionModal(txId, triggerEl = null) {
       showToast("Please enter a valid positive amount");
       return;
     }
-    await store.updateTransaction(txId, {
+    const updated = await store.updateTransaction(txId, {
       merchant: root.querySelector("#etx-merchant").value,
       amount: val,
       date: root.querySelector("#etx-date").value,
@@ -2703,7 +2855,12 @@ function openEditTransactionModal(txId, triggerEl = null) {
       notes: root.querySelector("#etx-notes").value
     });
     closeModal();
-    showToast("Transaction updated!");
+    if (updated?._awardedXp > 0) {
+      launchCelebrationConfetti();
+      showToast(`Transaction updated! Inbox Zero +${updated._awardedXp} XP!`);
+    } else {
+      showToast("Transaction updated!");
+    }
   });
 }
 
@@ -3500,8 +3657,16 @@ function openSimplefinModal(triggerEl = null) {
       const imported = sfMapped.parsedTransactions.length
         ? await store.batchImportTransactions(sfMapped.parsedTransactions, store.getDefaultMember(), null, "acct-checking")
         : 0;
+      const checkinRes = await store.checkInToday("SimpleFIN Live Bank Sync");
       closeModal();
-      showToast(`Synced ${updatedAccts} account balance${updatedAccts === 1 ? "" : "s"} & imported ${imported} transaction${imported === 1 ? "" : "s"}!`);
+      if (checkinRes?.awardedXp > 0) {
+        launchCelebrationConfetti();
+        showToast(
+          `Synced ${updatedAccts} balance${updatedAccts === 1 ? "" : "s"} & ${imported} tx • +${checkinRes.awardedXp} XP (🔥 ${checkinRes.gamification.streak}d streak)!`
+        );
+      } else {
+        showToast(`Synced ${updatedAccts} account balance${updatedAccts === 1 ? "" : "s"} & imported ${imported} transaction${imported === 1 ? "" : "s"}!`);
+      }
     });
   };
 
@@ -3875,6 +4040,149 @@ function openSyncModal(triggerEl = null) {
   });
 }
 
+/* 8. Household Rewards, 30-Day No-Spend Punch Card & Perks Modal */
+function openRewardsModal(triggerEl = null) {
+  const g = normalizeGamificationState(store.data.profile?.gamification);
+  const perks = getUnlockedPerks(g);
+  const lvl = perks.levelInfo;
+  const punch30 = computeNoSpendPunchCard(
+    store.data.transactions || [],
+    store.data.obligations || [],
+    store.todayIso,
+    30
+  );
+  const member = store.getDefaultMember();
+  const activeBadgeId = g.selectedBadgeByMember?.[member] || "sloth";
+
+  showModalHtml(
+    `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3 style="margin:0;font-size:1.08rem">🏆 Household Rewards &amp; Perks</h3>
+      <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
+    </div>
+
+    <div style="background:var(--bg-elevated);padding:12px;border-radius:12px;margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+        <strong style="font-size:0.95rem">Level ${lvl.level} • <span class="mono-num">${g.xpTotal} XP</span></strong>
+        <span class="pill pill-ok">🔥 ${g.streak}d Streak (Best: ${g.bestStreak}d)</span>
+      </div>
+      <div class="progress-track" style="height:10px;margin-bottom:6px">
+        <div class="progress-fill ok" style="width:${lvl.pct}%"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:0.76rem;color:var(--text-secondary)">
+        <span>Jesse: <strong class="mono-num">${g.xpByMember.Jesse || 0} XP</strong> • Laurie: <strong class="mono-num">${g.xpByMember.Laurie || 0} XP</strong></span>
+        <span>${lvl.xpToNext} XP to Level ${lvl.level + 1}</span>
+      </div>
+      <div style="font-size:0.75rem;color:var(--text-muted);margin-top:6px">
+        +15 XP Daily Check-In / Bank Sync (1-Day Weekend Grace) • +10 XP Inbox Zero Tag / Quick-Add • +25 XP Bill Paid On Time
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong style="font-size:0.86rem">30-Day No-Spend Punch Card</strong>
+        <span class="pill pill-ok">${punch30.noSpendCount}/30 No-Spend Days</span>
+      </div>
+      <div class="punch-grid">
+        ${punch30.cells
+          .map(
+            (c) => `
+          <button type="button" class="punch-cell ${c.isNoSpend ? "no-spend" : ""} ${c.isToday ? "today" : ""}" data-modal-punch="${escapeHtml(
+              `${c.weekday} ${c.iso}: ${c.isNoSpend ? "No-Spend Day! ($0 discretionary)" : `${usd(c.discretionarySpend)} discretionary`}`
+            )}">
+            <span style="font-size:0.62rem;opacity:0.8">${c.weekday}</span>
+            <strong class="mono-num">${c.dayNum}</strong>
+            <span>${c.isNoSpend ? "⭐" : usd(c.discretionarySpend).replace(".00", "")}</span>
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px">
+      <strong style="display:block;font-size:0.86rem;margin-bottom:8px">Unlockable Avatar Badges (${escapeHtml(member)})</strong>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px">
+        ${perks.badges
+          .map(
+            (b) => `
+          <button type="button" class="btn ${activeBadgeId === b.id ? "btn-primary" : "btn-sm"} tap-target" data-pick-badge="${escapeHtml(b.id)}" ${!b.unlocked ? "disabled" : ""} style="justify-content:flex-start;gap:8px;text-align:left">
+            <span style="font-size:1.15rem">${b.emoji}</span>
+            <span style="display:flex;flex-direction:column;line-height:1.2">
+              <strong style="font-size:0.78rem">${escapeHtml(b.label)}</strong>
+              <span style="font-size:0.68rem;opacity:0.8">${b.unlocked ? (activeBadgeId === b.id ? "Equipped" : "Unlocked") : escapeHtml(b.unlockText)}</span>
+            </span>
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+    </div>
+
+    <div style="background:var(--bg-elevated);padding:12px;border-radius:12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div>
+        <div style="font-weight:700;font-size:0.86rem">✨ Secret Theme: 24K Gold Vault</div>
+        <div style="font-size:0.76rem;color:var(--text-secondary)">
+          ${perks.secretThemeUnlocked ? "Unlocked! Activate anytime or cycle in the top navbar." : `Unlocks at Level 5 or 7-Day Streak (currently Lv ${lvl.level}, Best ${g.bestStreak}d)`}
+        </div>
+      </div>
+      <button type="button" class="btn ${perks.secretThemeUnlocked ? "btn-primary" : "btn-sm"} tap-target" id="btn-activate-gold-theme" ${!perks.secretThemeUnlocked ? "disabled" : ""}>
+        ${perks.secretThemeUnlocked ? "Activate 24K Gold" : "Locked"}
+      </button>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;font-size:0.84rem">
+      <span>🎉 Celebratory Confetti Animations</span>
+      <button type="button" class="btn btn-sm tap-target" id="btn-toggle-confetti">
+        ${g.celebrationsEnabled ? "On (Click to Mute)" : "Off (Click to Enable)"}
+      </button>
+    </div>
+
+    ${
+      (g.recentEvents || []).length > 0
+        ? `<div>
+            <strong style="display:block;font-size:0.82rem;margin-bottom:6px;color:var(--text-secondary)">Recent XP Activity</strong>
+            <div style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto">
+              ${g.recentEvents
+                .slice(0, 8)
+                .map(
+                  (e) => `<div style="display:flex;justify-content:space-between;font-size:0.76rem;background:var(--bg-elevated);padding:6px 10px;border-radius:8px">
+                    <span><strong>${escapeHtml(e.member)}</strong> • ${escapeHtml(e.label)}</span>
+                    <strong class="mono-num" style="color:var(--accent-ok)">+${e.xp} XP</strong>
+                  </div>`
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }
+  `,
+    triggerEl
+  );
+
+  const root = document.getElementById("modal-root");
+  root.querySelectorAll("[data-modal-punch]").forEach((btn) => {
+    btn.addEventListener("click", () => showToast(btn.getAttribute("data-modal-punch")));
+  });
+  root.querySelectorAll("[data-pick-badge]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const bId = btn.getAttribute("data-pick-badge");
+      await store.setMemberBadge(member, bId);
+      openRewardsModal(lastModalTriggerEl);
+      showToast("Updated your avatar badge!");
+    });
+  });
+  root.querySelector("#btn-activate-gold-theme")?.addEventListener("click", () => {
+    applyTheme("gold-luxe");
+    launchCelebrationConfetti();
+    showToast("Activated secret theme: 24K Gold Vault!");
+  });
+  root.querySelector("#btn-toggle-confetti")?.addEventListener("click", async () => {
+    await store.toggleCelebrations(!g.celebrationsEnabled);
+    openRewardsModal(lastModalTriggerEl);
+  });
+}
+
 /* ========================= BOOTSTRAP & PWA REGISTRATION ========================= */
 
 async function bootstrap() {
@@ -3888,6 +4196,17 @@ async function bootstrap() {
   });
 
   await store.init();
+  const bootCheckin = await store.checkInToday("Daily App Open");
+  if (bootCheckin?.awardedXp > 0) {
+    setTimeout(() => {
+      launchCelebrationConfetti();
+      showToast(
+        bootCheckin.graceUsed
+          ? `Welcome back! Weekend Grace saved your streak (+${bootCheckin.awardedXp} XP • 🔥 ${bootCheckin.gamification.streak}d)`
+          : `Daily Check-In +${bootCheckin.awardedXp} XP! Streak: 🔥 ${bootCheckin.gamification.streak}d`
+      );
+    }, 650);
+  }
 
   const params = new URLSearchParams(window.location.search);
   if (params.get("tab") && ["dashboard", "bills", "transactions", "importer"].includes(params.get("tab"))) {

@@ -27,7 +27,8 @@
           "midnight-slate": "#0F172A",
           "obsidian-mono": "#0D0D0D",
           "arcade-neon": "#110E1F",
-          "cedar-cabin": "#121A16"
+          "cedar-cabin": "#121A16",
+          "gold-luxe": "#0E0B07"
         };
         var meta = document.getElementById("meta-theme-color");
         if (meta && colors[saved]) meta.setAttribute("content", colors[saved]);
@@ -57,6 +58,11 @@
           <span class="month-current mono-num" id="header-month-label">November 2026</span>
           <button type="button" id="btn-next-month" title="Next Month" aria-label="Next Month">▶</button>
         </div>
+
+        <!-- Household Streak & XP Pill -->
+        <button type="button" class="btn tap-target" id="btn-rewards-pill" title="Household Streaks, XP &amp; Unlockable Perks">
+          <span id="rewards-pill-label" class="mono-num">🔥 0d • Lv 1 • 0 XP</span>
+        </button>
 
         <!-- 1-Click Simple / Detailed View Toggle -->
         <button type="button" class="btn tap-target" id="btn-view-mode" title="Switch between Simple View and Detailed Command Center">

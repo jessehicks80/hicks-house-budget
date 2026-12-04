@@ -19,6 +19,14 @@ import {
 } from "../js/scheduler.js";
 import { analyzeCsvStatement, decipherCsvAccount, extractCardLast4 } from "../js/csv-importer.js";
 import { mapSimplefinPayloadToHousehold } from "../js/simplefin-sync.js";
+import {
+  createDefaultGamificationState,
+  applyDailyCheckin,
+  applyInboxTagReward,
+  applyBillOnTimeReward,
+  getUnlockedPerks,
+  computeNoSpendPunchCard
+} from "../js/rewards.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -432,4 +440,59 @@ test("Laurie (8167) & Jesse (5182) PNC card extraction and Guaranteed Rate mortg
     seed.obligations
   );
   assert.equal(matched?.id, "bill-mortgage");
+});
+
+test("Rewards Engine: Daily Check-In +15 XP, 1-Day Weekend Grace, Inbox Zero +10 XP, Bill On Time +25 XP & No-Spend Punch Card", () => {
+  let g = createDefaultGamificationState();
+
+  // Friday 2026-12-04 check-in (+15 XP, streak 1)
+  let res = applyDailyCheckin(g, "2026-12-04", "Jesse");
+  assert.equal(res.awardedXp, 15);
+  assert.equal(res.gamification.streak, 1);
+  g = res.gamification;
+
+  // Duplicate same-day check-in awards 0 XP
+  res = applyDailyCheckin(g, "2026-12-04", "Laurie");
+  assert.equal(res.awardedXp, 0);
+  assert.equal(res.alreadyCheckedIn, true);
+
+  // Skip Saturday 2026-12-05, check in Sunday 2026-12-06 -> Weekend Grace preserves streak!
+  res = applyDailyCheckin(g, "2026-12-06", "Laurie");
+  assert.equal(res.awardedXp, 15);
+  assert.equal(res.graceUsed, true);
+  assert.equal(res.gamification.streak, 2);
+  g = res.gamification;
+
+  // Inbox Zero +10 XP (once per tx)
+  const tag1 = applyInboxTagReward(g, "tx-100", "Laurie", "Tagged 8167", "2026-12-06");
+  assert.equal(tag1.awardedXp, 10);
+  const tagDup = applyInboxTagReward(tag1.gamification, "tx-100", "Laurie", "Tagged 8167", "2026-12-06");
+  assert.equal(tagDup.awardedXp, 0);
+  g = tag1.gamification;
+
+  // Bill Paid On Time +25 XP (dueDay 15, paid on 2026-12-06)
+  const billRes = applyBillOnTimeReward(g, { id: "bill-test", name: "NineStar", dueDay: 15 }, "2026-12", "2026-12-06", "Jesse");
+  assert.equal(billRes.awardedXp, 25);
+  assert.equal(billRes.onTime, true);
+  g = billRes.gamification;
+  assert.equal(g.xpTotal, 65);
+
+  // 7-day streak unlocks Secret 24K Gold Vault theme & Streak Keeper badge
+  const perks = getUnlockedPerks({ ...g, bestStreak: 7 });
+  assert.equal(perks.secretThemeUnlocked, true);
+  assert.equal(perks.badges.find((b) => b.id === "shield")?.unlocked, true);
+
+  // No-Spend Punch Card excludes scheduled bills (linkedBillId)
+  const punch = computeNoSpendPunchCard(
+    [
+      { date: "2026-12-04", amount: 1728.32, linkedBillId: "bill-mortgage", merchant: "Rate Mortgage" },
+      { date: "2026-12-03", amount: 42.5, merchant: "Kroger" }
+    ],
+    [],
+    "2026-12-04",
+    7
+  );
+  assert.equal(punch.cells.find((c) => c.iso === "2026-12-04")?.isNoSpend, true);
+  assert.equal(punch.cells.find((c) => c.iso === "2026-12-03")?.isNoSpend, false);
+  assert.equal(punch.noSpendCount, 6);
 });

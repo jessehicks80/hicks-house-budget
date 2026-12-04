@@ -177,6 +177,20 @@ export function createInitialHouseholdSeed() {
       bankAccounts: createDefaultBankAccounts(),
       pncCards: createDefaultPncCards(),
       incomeStreams: createConfirmedIncomeStreams(),
+      gamification: {
+        xpTotal: 0,
+        xpByMember: { Jesse: 0, Laurie: 0 },
+        streak: 0,
+        bestStreak: 0,
+        lastCheckinDate: null,
+        weekendGraceWeek: null,
+        checkinHistory: [],
+        taggedTxIds: [],
+        onTimeBillKeys: [],
+        selectedBadgeByMember: { Jesse: "sloth", Laurie: "spark" },
+        celebrationsEnabled: true,
+        recentEvents: []
+      },
       mortgage: {
         lender: "Rate",
         paymentMethod: "Draft ACH",

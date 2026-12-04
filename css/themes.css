@@ -196,6 +196,33 @@
   --scanline-opacity: 0;
 }
 
+[data-theme="gold-luxe"] {
+  --theme-label: "24K Gold Vault (Unlocked)";
+  --bg-canvas: #0E0B07;
+  --bg-surface: #18130C;
+  --bg-elevated: #241C11;
+  --bg-input: #0A0805;
+  --text-primary: #FFF6E3;
+  --text-secondary: #DFCFAF;
+  --text-muted: #B6A17B;
+  --accent-primary: #F5C451;
+  --accent-primary-ink: #0E0B07;
+  --accent-ok: #7CE39E;
+  --accent-warn: #FFD97D;
+  --accent-alert: #F28B72;
+  --border-subtle: rgba(245, 196, 81, 0.16);
+  --border-strong: rgba(245, 196, 81, 0.55);
+  --shadow-card: 0 12px 30px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(245, 196, 81, 0.1);
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+  --chart-5: #78C2AD;
+  --chart-6: #F5C451;
+  --chart-7: #C9A9FF;
+  --chart-8: #7CE39E;
+  --grain-opacity: 0.03;
+  --scanline-opacity: 0;
+}
+
 body::before {
   content: "";
   position: fixed;

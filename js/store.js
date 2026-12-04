@@ -19,6 +19,13 @@ import {
 import { computeMonthlySummary, roundCents, shiftMonthKey, findMatchingObligationForTransaction } from "./scheduler.js";
 import { buildTransactionFingerprint, extractCardLast4 } from "./csv-importer.js";
 import { HouseholdSyncAdapter } from "./sync-adapter.js";
+import {
+  normalizeGamificationState,
+  getLevelInfo,
+  applyDailyCheckin,
+  applyInboxTagReward,
+  applyBillOnTimeReward
+} from "./rewards.js";
 
 function upgradeHouseholdDataSchema(incoming) {
   let didUpgradeIncome = false;
@@ -47,6 +54,7 @@ function upgradeHouseholdDataSchema(incoming) {
   if (!incoming.profile.settings) {
     incoming.profile.settings = { bubbaFoodMode: "run_rate", primeBillingMode: "monthly", costcoTier: "gold", incomeSchemaVersion: 2 };
   }
+  incoming.profile.gamification = normalizeGamificationState(incoming.profile.gamification);
 
   // Upgrade legacy v1 unverified placeholder income ($4,100 / $2,700) to confirmed bi-weekly streams!
   const streams = incoming.profile.incomeStreams || [];
@@ -655,7 +663,77 @@ export class HouseholdStore {
     ops.push({ kind: "setBillStatus", key: statusKey, item: nextStatus });
     ops.push({ kind: "setTransaction", item: tx });
 
+    const prevLvl = getLevelInfo(this.data.profile.gamification?.xpTotal || 0).level;
+    const rewardRes = applyBillOnTimeReward(
+      this.data.profile.gamification,
+      resolvedBill,
+      monthKey,
+      this.todayIso,
+      effectiveMember
+    );
+    if (rewardRes.awardedXp > 0) {
+      this.data.profile.gamification = rewardRes.gamification;
+      ops.push({ kind: "profileFields" });
+    }
+
     await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+    this._notify();
+    const newLvl = getLevelInfo(this.data.profile.gamification?.xpTotal || 0).level;
+    return {
+      awardedXp: rewardRes.awardedXp,
+      onTime: rewardRes.onTime,
+      leveledUp: newLvl > prevLvl,
+      newLevel: newLvl
+    };
+  }
+
+  async checkInToday(reason = "Daily Check-In") {
+    const member = this.getDefaultMember();
+    const prevLvl = getLevelInfo(this.data.profile.gamification?.xpTotal || 0).level;
+    const res = applyDailyCheckin(this.data.profile.gamification, this.todayIso, member, reason);
+    if (res.alreadyCheckedIn || res.awardedXp === 0) {
+      return { ...res, leveledUp: false, newLevel: prevLvl };
+    }
+    this.data.profile.gamification = res.gamification;
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "gamification",
+      value: this.data.profile.gamification
+    });
+    this._notify();
+    const newLvl = getLevelInfo(this.data.profile.gamification.xpTotal).level;
+    return { ...res, leveledUp: newLvl > prevLvl, newLevel: newLvl };
+  }
+
+  async setMemberBadge(member, badgeId) {
+    const g = normalizeGamificationState(this.data.profile.gamification);
+    const who = member === "Laurie" ? "Laurie" : "Jesse";
+    this.data.profile.gamification = {
+      ...g,
+      selectedBadgeByMember: {
+        ...g.selectedBadgeByMember,
+        [who]: badgeId
+      }
+    };
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "gamification",
+      value: this.data.profile.gamification
+    });
+    this._notify();
+  }
+
+  async toggleCelebrations(enabled) {
+    const g = normalizeGamificationState(this.data.profile.gamification);
+    this.data.profile.gamification = {
+      ...g,
+      celebrationsEnabled: Boolean(enabled)
+    };
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "gamification",
+      value: this.data.profile.gamification
+    });
     this._notify();
   }
 
@@ -749,10 +827,28 @@ export class HouseholdStore {
       });
     }
 
+    const prevLvl = getLevelInfo(this.data.profile.gamification?.xpTotal || 0).level;
+    const rewardRes = applyInboxTagReward(
+      this.data.profile.gamification,
+      tx.id,
+      resolvedLoggedBy,
+      `Logged Receipt: ${merchant}`,
+      this.todayIso
+    );
+    if (rewardRes.awardedXp > 0) {
+      this.data.profile.gamification = rewardRes.gamification;
+      await this.adapter.persistStateChange(this.data, {
+        type: "profileField",
+        field: "gamification",
+        value: this.data.profile.gamification
+      });
+    }
+
     this.data.transactions = [tx, ...this.data.transactions];
     await this.adapter.persistStateChange(this.data, { type: "transaction", item: tx });
     this._notify();
-    return { transaction: tx };
+    const newLvl = getLevelInfo(this.data.profile.gamification?.xpTotal || 0).level;
+    return { transaction: tx, awardedXp: rewardRes.awardedXp, leveledUp: newLvl > prevLvl, newLevel: newLvl };
   }
 
   async updateTransaction(txId, updates) {
@@ -786,9 +882,35 @@ export class HouseholdStore {
       fingerprint: buildTransactionFingerprint(nextDate, nextAmt, nextMerch)
     };
     this.data.transactions[idx] = updated;
+
+    const assignedNewCard = !normalizeCardLast4(prev.cardLast4) && Boolean(nextCard);
+    const fixedCategory =
+      (prev.category === "Uncategorized" || prev.category === "Other") &&
+      updated.category &&
+      updated.category !== prev.category;
+    let awardedXp = 0;
+    if (assignedNewCard || fixedCategory) {
+      const rewardRes = applyInboxTagReward(
+        this.data.profile.gamification,
+        updated.id,
+        this.getDefaultMember(),
+        `Inbox Zero Tag: ${updated.merchant}`,
+        this.todayIso
+      );
+      if (rewardRes.awardedXp > 0) {
+        awardedXp = rewardRes.awardedXp;
+        this.data.profile.gamification = rewardRes.gamification;
+        await this.adapter.persistStateChange(this.data, {
+          type: "profileField",
+          field: "gamification",
+          value: this.data.profile.gamification
+        });
+      }
+    }
+
     await this.adapter.persistStateChange(this.data, { type: "transaction", item: updated });
     this._notify();
-    return updated;
+    return { ...updated, _awardedXp: awardedXp };
   }
 
   async batchImportTransactions(rowsToImport, loggedBy = null, defaultCardLast4 = null, accountId = "acct-checking") {
