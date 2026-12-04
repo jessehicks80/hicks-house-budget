@@ -346,6 +346,32 @@ test("SimpleFIN Bridge 3-Account Mapper (Checking, Savings, Growth + Dedupe + Sc
   assert.equal(mapped.parsedTransactions[0].cardLast4, "1234");
   assert.equal(mapped.parsedTransactions[0].accountId, "acct-checking");
   assert.equal(mapped.excludedCount, 1); // Layzy Lounge blocked
+
+  // Verify pending=true transactions reduce availableBalance when available-balance is omitted,
+  // and explicit available-balance takes precedence when provided
+  const pendingPayload = {
+    accounts: [
+      {
+        id: "sf-1",
+        name: "Checking (Main)",
+        balance: "1000.00",
+        transactions: [
+          { id: "p1", pending: true, amount: "-125.50", description: "PENDING KROGER" }
+        ]
+      },
+      {
+        id: "sf-2",
+        name: "Virtual Wallet Spend",
+        balance: "2000.00",
+        "available-balance": "1850.25",
+        transactions: []
+      }
+    ]
+  };
+  const pendingMapped = mapSimplefinPayloadToHousehold(pendingPayload, []);
+  assert.equal(pendingMapped.matchedAccounts[0].availableBalance, 874.50);
+  assert.equal(pendingMapped.matchedAccounts[0].ledgerBalance, 1000.00);
+  assert.equal(pendingMapped.matchedAccounts[1].availableBalance, 1850.25);
 });
 
 

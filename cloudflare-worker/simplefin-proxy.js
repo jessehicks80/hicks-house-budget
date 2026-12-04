@@ -134,6 +134,7 @@ export default {
 
       const sfUrl = new URL(`${env.SIMPLEFIN_ACCESS_URL.replace(/\/+$/, "")}/accounts`);
       sfUrl.searchParams.set("start-date", String(startDate));
+      sfUrl.searchParams.set("pending", "1");
 
       const username = decodeURIComponent(sfUrl.username);
       const password = decodeURIComponent(sfUrl.password);
