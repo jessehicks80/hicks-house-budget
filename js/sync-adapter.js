@@ -126,14 +126,27 @@ export class HouseholdSyncAdapter {
 
     this._sdkPromise = (async () => {
       const base = HOUSEHOLD_SETTINGS.firebaseSdkBaseUrl;
-      const [appMod, authMod, fsMod, aiMod] = await Promise.all([
+      const [appMod, authMod, fsMod, aiMod, appCheckMod] = await Promise.all([
         import(`${base}/firebase-app.js`),
         import(`${base}/firebase-auth.js`),
         import(`${base}/firebase-firestore.js`),
-        import(`${base}/firebase-ai.js`).catch(() => null)
+        import(`${base}/firebase-ai.js`).catch(() => null),
+        import(`${base}/firebase-app-check.js`).catch(() => null)
       ]);
 
       const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(FIREBASE_CONFIG);
+
+      if (appCheckMod && HOUSEHOLD_SETTINGS.appCheckRecaptchaSiteKey) {
+        try {
+          appCheckMod.initializeAppCheck(app, {
+            provider: new appCheckMod.ReCaptchaV3Provider(HOUSEHOLD_SETTINGS.appCheckRecaptchaSiteKey),
+            isTokenAutoRefreshEnabled: true
+          });
+        } catch (err) {
+          console.warn("App Check initialization warning:", err);
+        }
+      }
+
       const auth = authMod.getAuth(app);
 
       let db;

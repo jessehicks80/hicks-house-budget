@@ -1,4 +1,4 @@
-const CACHE_NAME = "hicks-budget-pwa-v10";
+const CACHE_NAME = "hicks-budget-pwa-v11";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -51,12 +51,14 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Never intercept live Firestore / Google OAuth API streams
+  // Never intercept live Firestore / Google OAuth / reCAPTCHA API streams
   if (
     url.hostname.includes("googleapis.com") ||
     url.hostname.includes("firebaseio.com") ||
     url.hostname.includes("firebaseapp.com") ||
     url.hostname.includes("accounts.google.com") ||
+    url.hostname.includes("recaptcha.net") ||
+    (url.hostname.includes("google.com") && url.pathname.includes("recaptcha")) ||
     url.pathname.includes("/__/auth/")
   ) {
     return;

@@ -23,6 +23,7 @@ export const HOUSEHOLD_SETTINGS = {
   householdId: "hicks-household-greenfield",
   firebaseSdkBaseUrl: "https://www.gstatic.com/firebasejs/13.4.0",
   geminiModel: "gemini-2.5-flash",
+  appCheckRecaptchaSiteKey: "6Le2XT8uAAAAAATaqJdVO9yRjkGNJ4Bw82triHga",
   appVersion: "1.2.0"
 };
 
