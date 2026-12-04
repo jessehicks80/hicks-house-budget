@@ -915,11 +915,11 @@ function renderDashboardView(snapshot) {
     </div>
 
     <div class="dashboard-grid-3">
-      <!-- 1. Rate / Newrez Mortgage Amortization Widget -->
+      <!-- 1. Rate Mortgage Amortization Widget -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">${icon("home", 19)} Rate / Newrez Mortgage</h2>
+            <h2 class="card-title">${icon("home", 19)} ${escapeHtml(data.profile.mortgage.lender || "Rate")} Mortgage</h2>
             <p class="card-subtitle">${mStats.annualRate}% APR • Draft ACH Due 1st • ${usd(data.profile.mortgage.monthlyPayment)}/mo</p>
           </div>
           <button type="button" class="pill pill-neutral pill-interactive" id="btn-edit-mortgage">Details</button>
@@ -3641,7 +3641,7 @@ function openIncomeModal(triggerEl = null) {
   });
 }
 
-/* 6. Rate / Newrez Mortgage Details Modal (SB-3 Fixed!) */
+/* 6. Rate Mortgage Details Modal (SB-3 Fixed!) */
 function openMortgageModal(triggerEl = null) {
   const m = store.data.profile.mortgage;
   const last = m.lastStatementPayment || {};
@@ -3649,7 +3649,7 @@ function openMortgageModal(triggerEl = null) {
   showModalHtml(
     `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <h3 style="margin:0;font-size:1.08rem">${icon("home", 18)} Rate / Newrez Mortgage &amp; Escrow</h3>
+      <h3 style="margin:0;font-size:1.08rem">${icon("home", 18)} ${escapeHtml(m.lender || "Rate")} Mortgage &amp; Escrow</h3>
       <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
     </div>
 

@@ -11,7 +11,7 @@ import { containsExcludedBusinessKeyword, normalizeCardLast4 } from "./seed-data
 import { roundCents, daysInMonth, findMatchingObligationForTransaction } from "./scheduler.js";
 
 const KEYWORD_RULES = [
-  { pattern: /\b(NEWREZ|RATE\s*MORTGAGE|GUARANTEED\s*RATE|SHELLPOINT)\b/i, category: "Housing & Utilities", cleanMerchant: "Rate / Newrez Mortgage" },
+  { pattern: /\b(NEWREZ|RATE\s*MORTGAGE|GUARANTEED\s*RATE|SHELLPOINT)\b/i, category: "Housing & Utilities", cleanMerchant: "Rate Mortgage" },
   { pattern: /\bNINESTAR\b.*\b(FIBER|INTERNET|BROADBAND)\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Fiber Internet" },
   { pattern: /\bNINESTAR\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Electric" },
   { pattern: /\b(CENTERPOINT|VECTREN)\b/i, category: "Housing & Utilities", cleanMerchant: "CenterPoint Energy" },

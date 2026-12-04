@@ -60,6 +60,10 @@ function upgradeHouseholdDataSchema(incoming) {
     didUpgradeIncome = true;
   }
 
+  if (incoming.profile?.mortgage?.lender === "Rate / Newrez") {
+    incoming.profile.mortgage.lender = "Rate";
+  }
+
   // Ensure new `matchKeywords` & `isCashOutflowSinking` metadata are present on seeded obligations
   const seedObs = new Map(createInitialHouseholdSeed().obligations.map((o) => [o.id, o]));
   const removedDuplicateBillIds = [];
@@ -86,9 +90,14 @@ function upgradeHouseholdDataSchema(incoming) {
       const mergedKeywords = Array.from(
         new Set([...(ref.matchKeywords || []), ...(ob.matchKeywords || [])])
       );
+      const nextName =
+        ob.id === "bill-mortgage" && ob.name === "Mortgage & Home Insurance (Rate / Newrez)"
+          ? ref.name
+          : ob.name;
       return {
         ...ref,
         ...ob,
+        name: nextName,
         matchKeywords: mergedKeywords,
         isCashOutflowSinking: ob.isCashOutflowSinking ?? ref.isCashOutflowSinking
       };

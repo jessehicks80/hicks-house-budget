@@ -178,7 +178,7 @@ export function createInitialHouseholdSeed() {
       pncCards: createDefaultPncCards(),
       incomeStreams: createConfirmedIncomeStreams(),
       mortgage: {
-        lender: "Rate / Newrez",
+        lender: "Rate",
         paymentMethod: "Draft ACH",
         originalBalance: 205000.00,
         principalBalance: 199649.55,
@@ -211,7 +211,7 @@ export function createInitialHouseholdSeed() {
       // ==================== HOUSING & UTILITIES ====================
       {
         id: "bill-mortgage",
-        name: "Mortgage & Home Insurance (Rate / Newrez)",
+        name: "Mortgage & Home Insurance (Rate)",
         group: "housing",
         kind: "fixed_bill",
         category: "Housing & Utilities",
@@ -600,7 +600,7 @@ export function createInitialHouseholdSeed() {
       {
         id: "tx-seed-mortgage-2026-11",
         date: "2026-11-02",
-        merchant: "Rate / Newrez Mortgage",
+        merchant: "Rate Mortgage",
         description: "11/01 Cash Receipts — Draft ACH",
         amount: 1728.32,
         category: "Housing & Utilities",
