@@ -11,7 +11,9 @@ import {
   createConfirmedIncomeStreams,
   containsExcludedBusinessKeyword,
   normalizeCardLast4,
-  normalizeAccountId
+  normalizeAccountId,
+  getCardDisplayLabel,
+  getBankAccountLabel
 } from "./seed-data.js";
 import { computeMonthlySummary, roundCents, shiftMonthKey } from "./scheduler.js";
 import { buildTransactionFingerprint } from "./csv-importer.js";
@@ -812,34 +814,50 @@ export class HouseholdStore {
 
     const snap = this.getSnapshot();
     const s = snap.summary;
-    const unpaidBillsList = [...(s.fixedBills || []), ...(s.sinkingFunds || [])]
-      .filter((b) => !b.isPaid && !b.isReconciledByTx && !b.isBeforeEffectiveStart && b.effectiveAmount > 0)
-      .slice(0, 15)
-      .map((b) => `${b.name}: $${b.effectiveAmount.toFixed(2)} (due day ${b.clampedDueDay || "N/A"})`)
+    const pncCards = snap.data.profile?.pncCards || [];
+    const bankAccounts = snap.data.profile?.bankAccounts || [];
+
+    const allBillsList = [...(s.fixedBills || []), ...(s.sinkingFunds || [])]
+      .filter((b) => !b.isBeforeEffectiveStart && b.effectiveAmount > 0)
+      .map((b) => {
+        const status = b.isPaid || b.isReconciledByTx ? "PAID" : "UNPAID";
+        return `${b.name}: $${b.effectiveAmount.toFixed(2)} [${status}, due day ${b.clampedDueDay || "N/A"}]`;
+      })
       .join("; ");
 
-    const topCategories = Object.entries(s.spendByCategory || {})
+    const allCategories = Object.entries(s.spendByCategory || {})
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
       .map(([cat, amt]) => `${cat}: $${Number(amt).toFixed(2)}`)
       .join("; ");
 
     const cardSummary = (s.spendByCard || [])
-      .slice(0, 6)
       .map((c) => `${c.label}: $${c.total.toFixed(2)} (${c.count} tx)`)
       .join("; ");
 
+    const monthTxs = [...(s.monthTransactions || [])]
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+      .slice(0, 200)
+      .map((tx) => {
+        const acct = getBankAccountLabel(tx.accountId, bankAccounts);
+        const card = tx.cardLast4 ? getCardDisplayLabel(tx.cardLast4, pncCards) : "No Card/ACH";
+        const note = tx.notes ? ` | ${tx.notes}` : "";
+        return `- ${tx.date} | ${tx.merchant} | $${Number(tx.amount || 0).toFixed(2)} | ${tx.category} | ${acct} | ${card} | ${tx.loggedBy || "Jesse"}${note}`;
+      })
+      .join("\n");
+
     const systemContext = [
       "You are the Hicks Household Financial Assistant for Jesse and Laurie (Greenfield, IN).",
-      "Be concise, practical, and accurate using ONLY the live household numbers below.",
+      "Be concise, practical, and accurate using ONLY the live household numbers and itemized transactions below.",
+      "When asked about spending in a category, merchant, card, or account, list the matching itemized transactions with dates and amounts.",
       `Month: ${s.monthLabel} (Today: ${snap.todayIso})`,
       `Balances — Checking (Main): $${s.checkingBalance.toFixed(2)}, Savings: $${s.savingsOnlyBalance.toFixed(2)}, Growth: $${s.growthBalance.toFixed(2)}`,
       `Projected Checking (Main) EOM: $${s.projectedCheckingEom.toFixed(2)} (Remaining month deposits: $${s.remainingPaychecksInMonth.toFixed(2)})`,
       `Month Income: $${s.monthlyIncome.toFixed(2)} | Fixed Bills Total: $${s.fixedBillsTotal.toFixed(2)} ($${s.unpaidFixedBillsRemaining.toFixed(2)} unpaid)`,
       `Variable Spend Actual: $${s.variableActualTotal.toFixed(2)} / Cap: $${s.variableBudgetCapTotal.toFixed(2)}`,
-      unpaidBillsList ? `Unpaid Bills/Reserves: ${unpaidBillsList}` : "All scheduled bills are paid.",
-      topCategories ? `Top Spend Categories: ${topCategories}` : "No category spend logged yet.",
-      cardSummary ? `Spend by PNC Card: ${cardSummary}` : ""
+      allBillsList ? `Bills & Reserves: ${allBillsList}` : "No scheduled bills.",
+      allCategories ? `Category Totals: ${allCategories}` : "No category spend logged yet.",
+      cardSummary ? `Spend by PNC Card: ${cardSummary}` : "",
+      monthTxs ? `Itemized Transactions for ${s.monthLabel} (${(s.monthTransactions || []).length} total):\n${monthTxs}` : `No transactions logged in ${s.monthLabel} yet.`
     ]
       .filter(Boolean)
       .join("\n");
