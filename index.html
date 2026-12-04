@@ -20,7 +20,15 @@
       try {
         var saved = localStorage.getItem("hicks_active_theme") || "lofi-cozy";
         document.documentElement.setAttribute("data-theme", saved);
-        var colors = { "lofi-cozy": "#1C1714", "sage-sand": "#F3EEE3", "crt-retro": "#0B100D", "midnight-slate": "#0F172A" };
+        var colors = {
+          "lofi-cozy": "#1C1714",
+          "sage-sand": "#F3EEE3",
+          "crt-retro": "#0B100D",
+          "midnight-slate": "#0F172A",
+          "obsidian-mono": "#0D0D0D",
+          "arcade-neon": "#110E1F",
+          "cedar-cabin": "#121A16"
+        };
         var meta = document.getElementById("meta-theme-color");
         if (meta && colors[saved]) meta.setAttribute("content", colors[saved]);
       } catch (e) {}

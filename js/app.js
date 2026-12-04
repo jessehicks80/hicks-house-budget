@@ -29,7 +29,10 @@ const THEMES = [
   { id: "lofi-cozy", label: "Lo-Fi Cozy", metaColor: "#1C1714" },
   { id: "sage-sand", label: "Sage & Sand Daylight", metaColor: "#F3EEE3" },
   { id: "crt-retro", label: "80s CRT Retro", metaColor: "#0B100D" },
-  { id: "midnight-slate", label: "Midnight Slate", metaColor: "#0F172A" }
+  { id: "midnight-slate", label: "Midnight Slate", metaColor: "#0F172A" },
+  { id: "obsidian-mono", label: "Obsidian Monochrome", metaColor: "#0D0D0D" },
+  { id: "arcade-neon", label: "Layzy Arcade", metaColor: "#110E1F" },
+  { id: "cedar-cabin", label: "Cedar & Pine", metaColor: "#121A16" }
 ];
 
 const store = new HouseholdStore();
