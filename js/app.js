@@ -3234,7 +3234,9 @@ function openBankBalanceModal(triggerEl = null) {
 /* 4b. SimpleFIN Bridge Live Bank Sync Modal */
 function openSimplefinModal(triggerEl = null) {
   const snap = store.getSnapshot();
-  const savedUrl = snap.data.profile?.simplefinProxyUrl || "";
+  const savedUrl =
+    snap.data.profile?.simplefinProxyUrl ||
+    "https://hicks-simplefin-relay.jesseh-a39.workers.dev";
   let sfRawPayload = null;
   let sfMapped = null;
   let accountIdOverrides = {};

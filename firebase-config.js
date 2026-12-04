@@ -24,6 +24,7 @@ export const HOUSEHOLD_SETTINGS = {
   firebaseSdkBaseUrl: "https://www.gstatic.com/firebasejs/13.4.0",
   geminiModel: "gemini-3.5-flash-lite",
   appCheckRecaptchaSiteKey: "6Le2XT8uAAAAAATaqJdVO9yRjkGNJ4Bw82triHga",
+  simplefinProxyUrl: "https://hicks-simplefin-relay.jesseh-a39.workers.dev",
   appVersion: "1.2.0"
 };
 
