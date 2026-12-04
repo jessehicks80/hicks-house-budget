@@ -80,6 +80,10 @@ function upgradeHouseholdDataSchema(incoming) {
 
   incoming.obligations = (incoming.obligations || [])
     .filter((ob) => {
+      if (ob.id === "sub-pandora") {
+        removedDuplicateBillIds.push(ob.id);
+        return false;
+      }
       if (hasSeedMortgage && ob.id !== "bill-mortgage" && ob.kind !== "budget_cap") {
         const hay = `${ob.name || ""} ${ob.notes || ""}`.toUpperCase();
         const isMortgageDup =

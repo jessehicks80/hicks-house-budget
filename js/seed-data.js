@@ -449,22 +449,6 @@ export function createInitialHouseholdSeed() {
         notes: "Toggle Monthly ($14.99) or Annual ($139/yr = $11.58/mo)",
         needsVerify: true
       },
-      {
-        id: "sub-pandora",
-        name: "Pandora",
-        group: "subscriptions",
-        kind: "fixed_bill",
-        category: "Subscriptions & Streaming",
-        amount: 10.99,
-        dueDay: 20,
-        cadence: "monthly",
-        autoPay: true,
-        autoPayLabel: "Auto-Pay",
-        matchKeywords: ["PANDORA"],
-        icon: "sparkles",
-        notes: "Music streaming subscription",
-        needsVerify: true
-      },
 
       // ==================== SINKING FUNDS & PAYDOWN (VERIFY AMOUNT) ====================
       {
