@@ -806,6 +806,47 @@ export class HouseholdStore {
     this._notify();
   }
 
+  async askGemini(question) {
+    const cleanQ = String(question || "").trim();
+    if (!cleanQ) throw new Error("Please enter a question for Gemini.");
+
+    const snap = this.getSnapshot();
+    const s = snap.summary;
+    const unpaidBillsList = [...(s.fixedBills || []), ...(s.sinkingFunds || [])]
+      .filter((b) => !b.isPaid && !b.isReconciledByTx && !b.isBeforeEffectiveStart && b.effectiveAmount > 0)
+      .slice(0, 15)
+      .map((b) => `${b.name}: $${b.effectiveAmount.toFixed(2)} (due day ${b.clampedDueDay || "N/A"})`)
+      .join("; ");
+
+    const topCategories = Object.entries(s.spendByCategory || {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([cat, amt]) => `${cat}: $${Number(amt).toFixed(2)}`)
+      .join("; ");
+
+    const cardSummary = (s.spendByCard || [])
+      .slice(0, 6)
+      .map((c) => `${c.label}: $${c.total.toFixed(2)} (${c.count} tx)`)
+      .join("; ");
+
+    const systemContext = [
+      "You are the Hicks Household Financial Assistant for Jesse and Laurie (Greenfield, IN).",
+      "Be concise, practical, and accurate using ONLY the live household numbers below.",
+      `Month: ${s.monthLabel} (Today: ${snap.todayIso})`,
+      `Balances — Checking (Main): $${s.checkingBalance.toFixed(2)}, Savings: $${s.savingsOnlyBalance.toFixed(2)}, Growth: $${s.growthBalance.toFixed(2)}`,
+      `Projected Checking (Main) EOM: $${s.projectedCheckingEom.toFixed(2)} (Remaining month deposits: $${s.remainingPaychecksInMonth.toFixed(2)})`,
+      `Month Income: $${s.monthlyIncome.toFixed(2)} | Fixed Bills Total: $${s.fixedBillsTotal.toFixed(2)} ($${s.unpaidFixedBillsRemaining.toFixed(2)} unpaid)`,
+      `Variable Spend Actual: $${s.variableActualTotal.toFixed(2)} / Cap: $${s.variableBudgetCapTotal.toFixed(2)}`,
+      unpaidBillsList ? `Unpaid Bills/Reserves: ${unpaidBillsList}` : "All scheduled bills are paid.",
+      topCategories ? `Top Spend Categories: ${topCategories}` : "No category spend logged yet.",
+      cardSummary ? `Spend by PNC Card: ${cardSummary}` : ""
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    return this.adapter.askGemini(cleanQ, systemContext);
+  }
+
   async resetDemoData() {
     this.data = this.adapter.resetLocalToSeed();
     await this.adapter.persistStateChange(this.data, { type: "full" });

@@ -21,8 +21,9 @@ export const ALLOWED_HOUSEHOLD_EMAILS = Object.freeze({
 
 export const HOUSEHOLD_SETTINGS = {
   householdId: "hicks-household-greenfield",
-  firebaseSdkBaseUrl: "https://www.gstatic.com/firebasejs/11.1.0",
-  appVersion: "1.1.0"
+  firebaseSdkBaseUrl: "https://www.gstatic.com/firebasejs/13.4.0",
+  geminiModel: "gemini-2.5-flash",
+  appVersion: "1.2.0"
 };
 
 export function isFirebaseConfigured() {

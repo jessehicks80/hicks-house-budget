@@ -36,6 +36,8 @@ const store = new HouseholdStore();
 let csvBatchQueue = [];
 let csvBatchActiveIdx = 0;
 let csvPreviewState = null;
+let geminiLastPrompt = "";
+let geminiLastAnswer = "";
 let toastTimer = null;
 let chartRafId = null;
 let lastModalTriggerEl = null;
@@ -771,6 +773,34 @@ function renderDashboardView(snapshot) {
             </div>`
       }
     </div>
+
+    <!-- Ask Gemini — Household Budget Assistant (Firebase AI Logic) -->
+    <div class="card" style="margin-top:16px">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${icon("sparkles", 19)} Ask Gemini — Household Budget Assistant</h2>
+          <p class="card-subtitle">Powered by Firebase AI Logic • Grounded in your live ${escapeHtml(summary.monthLabel)} numbers</p>
+        </div>
+        <span class="pill ${snapshot.syncStatus?.authUser ? "pill-ok" : "pill-warn"}">
+          ${snapshot.syncStatus?.authUser ? "AI Ready" : "Sign in with Google"}
+        </span>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+        <button type="button" class="pill pill-neutral pill-interactive" data-gemini-preset="Am I on track for Checking (Main) EOM?">Checking EOM check</button>
+        <button type="button" class="pill pill-neutral pill-interactive" data-gemini-preset="What bills are still unpaid this month?">Unpaid bills left</button>
+        <button type="button" class="pill pill-neutral pill-interactive" data-gemini-preset="Where is most of our variable spending going?">Top spend breakdown</button>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <input type="text" id="input-gemini-prompt" class="form-input" style="flex:1;min-width:220px" placeholder="Ask about your bills, Checking EOM, or spending..." value="${escapeHtml(geminiLastPrompt)}" aria-label="Ask Gemini a question" />
+        <button type="button" class="btn btn-primary tap-target" id="btn-ask-gemini">
+          ${icon("sparkles", 16)} <span>Ask Gemini</span>
+        </button>
+      </div>
+
+      <div id="gemini-response-box" class="${geminiLastAnswer ? "" : "hidden"}" style="margin-top:12px;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:12px;padding:12px 14px;font-size:0.88rem;line-height:1.5;white-space:pre-wrap">${escapeHtml(geminiLastAnswer)}</div>
+    </div>
   `;
 
   // Smooth slider drag: update readout in-place on `input`, commit store only on `change` (UX-2 fix!)
@@ -852,6 +882,54 @@ function renderDashboardView(snapshot) {
       ledgerScopeMode = "MONTH";
       store.setActiveTab("transactions");
     });
+  });
+
+  const geminiInput = container.querySelector("#input-gemini-prompt");
+  const geminiBtn = container.querySelector("#btn-ask-gemini");
+  const geminiBox = container.querySelector("#gemini-response-box");
+
+  const runGeminiQuestion = async (q) => {
+    const prompt = String(q || geminiInput?.value || "").trim();
+    if (!prompt) {
+      showToast("Enter a question for Gemini first.");
+      return;
+    }
+    geminiLastPrompt = prompt;
+    if (geminiInput) geminiInput.value = prompt;
+    if (geminiBtn) {
+      geminiBtn.disabled = true;
+      geminiBtn.querySelector("span").textContent = "Thinking...";
+    }
+    if (geminiBox) {
+      geminiBox.classList.remove("hidden");
+      geminiBox.textContent = "Asking Gemini...";
+    }
+    try {
+      const answer = await store.askGemini(prompt);
+      geminiLastAnswer = answer;
+      if (geminiBox) geminiBox.textContent = answer;
+    } catch (err) {
+      const msg = err?.message || "Could not reach Gemini.";
+      geminiLastAnswer = `Error: ${msg}`;
+      if (geminiBox) geminiBox.textContent = geminiLastAnswer;
+      showToast(msg);
+    } finally {
+      if (geminiBtn) {
+        geminiBtn.disabled = false;
+        geminiBtn.querySelector("span").textContent = "Ask Gemini";
+      }
+    }
+  };
+
+  geminiBtn?.addEventListener("click", () => runGeminiQuestion());
+  geminiInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runGeminiQuestion();
+    }
+  });
+  container.querySelectorAll("[data-gemini-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => runGeminiQuestion(btn.getAttribute("data-gemini-preset")));
   });
 }
 

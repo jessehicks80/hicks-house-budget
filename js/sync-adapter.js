@@ -126,10 +126,11 @@ export class HouseholdSyncAdapter {
 
     this._sdkPromise = (async () => {
       const base = HOUSEHOLD_SETTINGS.firebaseSdkBaseUrl;
-      const [appMod, authMod, fsMod] = await Promise.all([
+      const [appMod, authMod, fsMod, aiMod] = await Promise.all([
         import(`${base}/firebase-app.js`),
         import(`${base}/firebase-auth.js`),
-        import(`${base}/firebase-firestore.js`)
+        import(`${base}/firebase-firestore.js`),
+        import(`${base}/firebase-ai.js`).catch(() => null)
       ]);
 
       const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(FIREBASE_CONFIG);
@@ -154,7 +155,7 @@ export class HouseholdSyncAdapter {
       const googleProvider = new authMod.GoogleAuthProvider();
       googleProvider.setCustomParameters({ prompt: "select_account" });
 
-      this.fb = { appMod, authMod, fsMod, app, auth, db, householdRef, googleProvider };
+      this.fb = { appMod, authMod, fsMod, aiMod, app, auth, db, householdRef, googleProvider };
       return this.fb;
     })();
 
@@ -536,6 +537,27 @@ export class HouseholdSyncAdapter {
     localStorage.removeItem(LOCAL_DIRTY_FLAG);
     this._emitStatus();
     return true;
+  }
+
+  async askGemini(prompt, systemInstruction = "") {
+    if (!isFirebaseConfigured()) {
+      throw new Error("Firebase is not configured.");
+    }
+    if (!this.authUser) {
+      throw new Error("Sign in with Google (Jesse or Laurie) to use Gemini AI.");
+    }
+    const fb = await this._ensureFirebaseSdk();
+    if (!fb?.aiMod) {
+      throw new Error("Firebase AI Logic SDK failed to load. Check your connection and refresh.");
+    }
+    const { getAI, getGenerativeModel, GoogleAIBackend } = fb.aiMod;
+    const ai = getAI(fb.app, { backend: new GoogleAIBackend() });
+    const model = getGenerativeModel(ai, {
+      model: HOUSEHOLD_SETTINGS.geminiModel || "gemini-2.5-flash",
+      ...(systemInstruction ? { systemInstruction } : {})
+    });
+    const result = await model.generateContent(prompt);
+    return result.response.text();
   }
 
   disposeListeners() {
