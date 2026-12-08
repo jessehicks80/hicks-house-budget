@@ -1754,12 +1754,8 @@ function renderTransactionsView(snapshot) {
   const bankAccounts = snapshot.data.profile?.bankAccounts || [];
   const qLower = ledgerSearchQuery.trim().toLowerCase();
 
-  // Collect all known card last4s from saved cards + existing transactions
+  // Only show configured household PNC cards (Jesse 5182 & Laurie 8167)
   const knownCardSet = new Set(pncCards.map((c) => normalizeCardLast4(c.last4)).filter(Boolean));
-  allTx.forEach((tx) => {
-    const c = normalizeCardLast4(tx.cardLast4);
-    if (c) knownCardSet.add(c);
-  });
   const sortedCards = Array.from(knownCardSet).sort();
 
   const filtered = allTx

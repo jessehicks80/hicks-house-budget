@@ -41,13 +41,25 @@ function upgradeHouseholdDataSchema(incoming) {
       }
     }
   }
+  let didCleanupCards = false;
   if (!Array.isArray(incoming.profile.pncCards)) {
     incoming.profile.pncCards = createDefaultPncCards();
+    didCleanupCards = true;
   } else {
+    const beforeLen = incoming.profile.pncCards.length;
+    incoming.profile.pncCards = incoming.profile.pncCards.filter((c) => {
+      const l4 = normalizeCardLast4(c.last4);
+      if (!l4) return false;
+      if (l4 === "5182" || l4 === "8167") return true;
+      // Drop auto-invented "Shared" phantom cards from old bank description regex matches
+      return c.owner && c.owner !== "Shared";
+    });
+    if (incoming.profile.pncCards.length !== beforeLen) didCleanupCards = true;
     const existingLast4 = new Set(incoming.profile.pncCards.map((c) => normalizeCardLast4(c.last4)).filter(Boolean));
     for (const def of createDefaultPncCards()) {
       if (!existingLast4.has(def.last4)) {
         incoming.profile.pncCards.push(def);
+        didCleanupCards = true;
       }
     }
   }
@@ -155,9 +167,13 @@ function upgradeHouseholdDataSchema(incoming) {
         changed = true;
       }
 
-      if (!normalizeCardLast4(next.cardLast4)) {
+      const currentCard = normalizeCardLast4(next.cardLast4);
+      if (currentCard && !knownLast4s.includes(currentCard)) {
+        next = { ...next, cardLast4: null };
+        changed = true;
+      } else if (!currentCard) {
         const detected = extractCardLast4("", next.description || next.merchant || "", next.notes || "", knownLast4s);
-        if (detected) {
+        if (detected && knownLast4s.includes(detected)) {
           const cardMeta = knownCards.find((c) => normalizeCardLast4(c.last4) === detected);
           next = {
             ...next,
@@ -173,7 +189,7 @@ function upgradeHouseholdDataSchema(incoming) {
     });
   }
 
-  return { state: incoming, didUpgradeIncome, removedDuplicateBillIds, updatedTransactions };
+  return { state: incoming, didUpgradeIncome, didCleanupCards, removedDuplicateBillIds, updatedTransactions };
 }
 
 export class HouseholdStore {
@@ -193,7 +209,7 @@ export class HouseholdStore {
 
     this.adapter = new HouseholdSyncAdapter(
       (incomingData) => {
-        const { state, didUpgradeIncome, removedDuplicateBillIds, updatedTransactions } =
+        const { state, didUpgradeIncome, didCleanupCards, removedDuplicateBillIds, updatedTransactions } =
           upgradeHouseholdDataSchema(incomingData);
         this.data = state;
         if (didUpgradeIncome) {
@@ -201,6 +217,13 @@ export class HouseholdStore {
             type: "profileField",
             field: "incomeStreams",
             value: this.data.profile.incomeStreams
+          });
+        }
+        if (didCleanupCards) {
+          this.adapter.persistStateChange(this.data, {
+            type: "profileField",
+            field: "pncCards",
+            value: this.data.profile.pncCards
           });
         }
         if (removedDuplicateBillIds?.length) {
@@ -766,27 +789,8 @@ export class HouseholdStore {
     this._notify();
   }
 
-  _ensureKnownPncCards(last4List = []) {
-    if (!Array.isArray(this.data.profile.pncCards)) {
-      this.data.profile.pncCards = [];
-    }
-    let changed = false;
-    for (const raw of last4List) {
-      const last4 = normalizeCardLast4(raw);
-      if (!last4) continue;
-      const exists = this.data.profile.pncCards.some((c) => normalizeCardLast4(c.last4) === last4);
-      if (!exists) {
-        this.data.profile.pncCards.push({
-          id: `card-${last4}`,
-          last4,
-          label: `PNC •••• ${last4}`,
-          owner: "Shared",
-          cardType: "debit"
-        });
-        changed = true;
-      }
-    }
-    return changed;
+  _ensureKnownPncCards(_last4List = []) {
+    return false;
   }
 
   async updatePncCards(cards = []) {
@@ -968,7 +972,7 @@ export class HouseholdStore {
         amount: roundCents(row.amount),
         category: row.category,
         accountId: normalizeAccountId(row.accountId || resolvedAccountId),
-        cardLast4,
+        cardLast4: cardMeta ? cardLast4 : null,
         loggedBy: cardMeta?.owner || effectiveMember,
         loggedByEmail: this.syncStatus?.authUser?.email || null,
         source: row.simplefinTxId ? "simplefin_sync" : "csv_import",
