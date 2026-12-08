@@ -10,16 +10,41 @@ import {
   categorizeStatementDescription,
   extractCardLast4,
   isInternalTransferDescription,
-  detectRecurringDebitCandidate
+  detectRecurringDebitCandidate,
+  normalizeDateToIso
 } from "./csv-importer.js";
 import { roundCents, findMatchingObligationForTransaction } from "./scheduler.js";
 
-function epochSecondsToIsoDate(sec) {
-  const num = Number(sec);
+function epochSecondsToIsoDate(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === "" || rawVal === 0) {
+    return new Date().toISOString().slice(0, 10);
+  }
+  if (typeof rawVal === "string" && !/^\d+(\.\d+)?$/.test(rawVal.trim())) {
+    const parsedStr = normalizeDateToIso(rawVal);
+    if (parsedStr) return parsedStr;
+  }
+  let num = Number(rawVal);
   if (!Number.isFinite(num) || num <= 0) {
     return new Date().toISOString().slice(0, 10);
   }
-  return new Date(num * 1000).toISOString().slice(0, 10);
+  // Support millisecond timestamps if a bridge sends ms instead of seconds
+  if (num > 1e12) num = Math.floor(num / 1000);
+  const ms = num * 1000;
+  // If exact UTC midnight, the bridge encoded a calendar date in UTC
+  if (Math.floor(num) % 86400 === 0) {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  // Otherwise format in household local timezone (Greenfield, IN = America/Indiana/Indianapolis)
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Indiana/Indianapolis",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
 }
 
 export function matchSimplefinAccountId(sfAccount = {}) {
@@ -47,9 +72,10 @@ export function mapSimplefinPayloadToHousehold(
       (tx) => tx.fingerprint || buildTransactionFingerprint(tx.date, tx.amount, tx.merchant || tx.description)
     )
   );
-  const existingSfIds = new Set(
-    (existingTransactions || []).map((tx) => tx.simplefinTxId).filter(Boolean)
-  );
+  const existingSfTxById = new Map();
+  (existingTransactions || []).forEach((tx) => {
+    if (tx.simplefinTxId) existingSfTxById.set(tx.simplefinTxId, tx);
+  });
   const existingBillMonthSet = new Set(
     (existingTransactions || [])
       .filter((tx) => tx.linkedBillId && tx.date)
@@ -58,6 +84,7 @@ export function mapSimplefinPayloadToHousehold(
 
   const matchedAccounts = [];
   const parsedTransactions = [];
+  const dateUpdates = [];
   let duplicateCount = 0;
   let excludedCount = 0;
 
@@ -115,7 +142,10 @@ export function mapSimplefinPayloadToHousehold(
       if (rawAmt > 0) return;
 
       const absAmt = roundCents(Math.abs(rawAmt));
-      const isoDate = epochSecondsToIsoDate(t.posted || t.transacted_at);
+      const rawDateVal = t.posted !== undefined && t.posted !== null && Number(t.posted) !== 0 && t.posted !== ""
+        ? t.posted
+        : t.transacted_at;
+      const isoDate = epochSecondsToIsoDate(rawDateVal);
       const rawDesc = String(t.description || t.payee || "").trim();
       if (!rawDesc) return;
 
@@ -146,12 +176,16 @@ export function mapSimplefinPayloadToHousehold(
       const fpClean = buildTransactionFingerprint(isoDate, absAmt, catResult.cleanMerchant);
       const billMonthKey = matchedOb ? `${isoDate.slice(0, 7)}|${matchedOb.id}` : null;
 
+      const existingBySf = sfTxId ? existingSfTxById.get(sfTxId) : null;
       if (
-        (sfTxId && existingSfIds.has(sfTxId)) ||
+        existingBySf ||
         existingFingerprints.has(fpRaw) ||
         existingFingerprints.has(fpClean) ||
         (billMonthKey && existingBillMonthSet.has(billMonthKey))
       ) {
+        if (existingBySf && existingBySf.date !== isoDate) {
+          dateUpdates.push({ id: existingBySf.id, date: isoDate });
+        }
         duplicateCount++;
         return;
       }
@@ -186,6 +220,7 @@ export function mapSimplefinPayloadToHousehold(
     errors,
     matchedAccounts,
     parsedTransactions,
+    dateUpdates,
     duplicateCount,
     excludedCount
   };

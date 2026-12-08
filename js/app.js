@@ -3702,6 +3702,11 @@ function openSimplefinModal(triggerEl = null) {
       const imported = sfMapped.parsedTransactions.length
         ? await store.batchImportTransactions(sfMapped.parsedTransactions, store.getDefaultMember(), null, "acct-checking")
         : 0;
+      let fixedDates = 0;
+      for (const u of sfMapped.dateUpdates || []) {
+        await store.updateTransaction(u.id, { date: u.date });
+        fixedDates++;
+      }
       const checkinRes = await store.checkInToday("SimpleFIN Live Bank Sync");
       closeModal();
       if (checkinRes?.awardedXp > 0) {

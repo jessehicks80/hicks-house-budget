@@ -496,3 +496,44 @@ test("Rewards Engine: Daily Check-In +15 XP, 1-Day Weekend Grace, Inbox Zero +10
   assert.equal(punch.cells.find((c) => c.iso === "2026-12-03")?.isNoSpend, false);
   assert.equal(punch.noSpendCount, 6);
 });
+
+test("SimpleFIN Date Matching: Uses Indiana local time for non-UTC-midnight timestamps, handles ISO strings, and emits dateUpdates", () => {
+  const seed = createInitialHouseholdSeed();
+  // 2026-12-08T01:00:00Z is 2026-12-07 20:00 EST in Greenfield, IN (NOT Dec 8)
+  const dec7EveningEst = Math.floor(Date.UTC(2026, 11, 8, 1, 0, 0) / 1000);
+  // 2026-12-05T00:00:00Z is exact UTC midnight -> 2026-12-05
+  const dec5UtcMidnight = Math.floor(Date.UTC(2026, 11, 5, 0, 0, 0) / 1000);
+
+  const payload = {
+    accounts: [
+      {
+        id: "sf-chk",
+        name: "Spend Checking",
+        balance: "2000.00",
+        transactions: [
+          { id: "tx-est", posted: dec7EveningEst, amount: "-45.00", description: "KROGER #0912" },
+          { id: "tx-str", posted: "2026-12-06", amount: "-19.99", description: "CHEWY.COM" },
+          { id: "tx-0", posted: 0, transacted_at: dec5UtcMidnight, amount: "-12.00", description: "MEIJER" }
+        ]
+      }
+    ]
+  };
+
+  const existing = [
+    {
+      id: "existing-1",
+      date: "2026-12-08",
+      amount: 45,
+      merchant: "Kroger",
+      simplefinTxId: "sf-sf-chk-tx-est",
+      fingerprint: "2026-12-08|4500|KROGER"
+    }
+  ];
+
+  const mapped = mapSimplefinPayloadToHousehold(payload, existing, seed.obligations);
+  assert.equal(mapped.dateUpdates.length, 1);
+  assert.deepEqual(mapped.dateUpdates[0], { id: "existing-1", date: "2026-12-07" });
+  assert.equal(mapped.parsedTransactions.length, 2);
+  assert.equal(mapped.parsedTransactions[0].isoDate, "2026-12-06");
+  assert.equal(mapped.parsedTransactions[1].isoDate, "2026-12-05");
+});
