@@ -1116,3 +1116,146 @@ input[type="range"] {
     opacity: 0;
   }
 }
+
+/* ========================= MOBILE OPTIMIZATION (<= 959px / <= 680px) ========================= */
+@media (max-width: 959px) {
+  .top-header {
+    position: static;
+  }
+  .header-inner {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .brand-subtitle {
+    display: none;
+  }
+  .brand-title {
+    font-size: 0.98rem;
+  }
+  .brand-crest {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+  }
+  .header-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .month-switcher .month-current {
+    min-width: 108px;
+    font-size: 0.82rem;
+    padding: 0 6px;
+  }
+  .month-switcher button {
+    min-width: 40px;
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 680px) {
+  /* Compact icon-only chrome toggles so top bar stays airy */
+  #view-mode-label,
+  #theme-cycler-label,
+  #sync-status-label {
+    display: none;
+  }
+  #btn-view-mode,
+  #btn-theme-cycler,
+  #btn-sync-status {
+    padding: 0 11px;
+    min-width: 44px;
+  }
+  #btn-rewards-pill {
+    padding: 0 10px;
+    font-size: 0.76rem;
+  }
+
+  .app-container {
+    padding: 12px 10px;
+  }
+  .card {
+    padding: 14px 12px;
+    border-radius: 15px;
+  }
+  .card-header {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  /* Make Spending Ledger filters clean & full-width instead of cramped inline boxes */
+  #view-transactions .card-header > div:last-child {
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  #view-transactions #btn-ledger-scope,
+  #view-transactions #input-ledger-search,
+  #view-transactions #ledger-btn-add {
+    grid-column: 1 / -1;
+    width: 100% !important;
+  }
+  #view-transactions .form-select {
+    width: 100% !important;
+  }
+
+  /* Convert Spending Ledger table into stacked mobile cards (zero horizontal scroll) */
+  #view-transactions .data-table-wrap {
+    border: none;
+    overflow-x: visible;
+  }
+  #view-transactions .data-table,
+  #view-transactions .data-table tbody {
+    display: block;
+    width: 100%;
+  }
+  #view-transactions .data-table thead {
+    display: none;
+  }
+  #view-transactions .data-table tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 10px;
+    padding: 12px;
+    margin-bottom: 8px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+  }
+  #view-transactions .data-table td {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  #view-transactions .data-table td:nth-child(1) {
+    grid-column: 1;
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+  }
+  #view-transactions .data-table td:nth-child(2) {
+    grid-column: 1;
+    font-weight: 700;
+  }
+  #view-transactions .data-table td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+    text-align: right;
+    font-size: 1rem;
+  }
+  #view-transactions .data-table td:nth-child(3),
+  #view-transactions .data-table td:nth-child(4) {
+    grid-column: 1 / -1;
+    font-size: 0.78rem;
+  }
+  #view-transactions .data-table td:nth-child(6) {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
