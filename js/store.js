@@ -67,6 +67,9 @@ function upgradeHouseholdDataSchema(incoming) {
     incoming.profile.settings = { bubbaFoodMode: "run_rate", primeBillingMode: "monthly", costcoTier: "gold", incomeSchemaVersion: 2 };
   }
   incoming.profile.gamification = normalizeGamificationState(incoming.profile.gamification);
+  if (!Array.isArray(incoming.profile.pendingTransactions)) {
+    incoming.profile.pendingTransactions = [];
+  }
 
   // Upgrade legacy v1 unverified placeholder income ($4,100 / $2,700) to confirmed bi-weekly streams!
   const streams = incoming.profile.incomeStreams || [];
@@ -1162,6 +1165,18 @@ export class HouseholdStore {
 
   async fetchSimplefinRaw(proxyUrl, days = 14) {
     return this.adapter.fetchSimplefinAccounts(proxyUrl || this.data.profile?.simplefinProxyUrl, days);
+  }
+
+  async setPendingTransactions(pendingList = []) {
+    const clean = Array.isArray(pendingList) ? pendingList.slice(0, 100) : [];
+    this.data.profile.pendingTransactions = clean;
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "pendingTransactions",
+      value: clean
+    });
+    this._notify();
+    return clean;
   }
 
   async resetDemoData() {

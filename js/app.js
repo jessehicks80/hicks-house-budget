@@ -1796,8 +1796,48 @@ function renderTransactionsView(snapshot) {
 
   const filteredSum = filtered.reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const scopeTx = allTx.filter((tx) => ledgerScopeMode !== "MONTH" || String(tx.date || "").startsWith(snapshot.selectedMonth));
+  const pendingHolds = Array.isArray(snapshot.data.profile?.pendingTransactions)
+    ? snapshot.data.profile.pendingTransactions
+    : [];
+  const pendingTotal = pendingHolds.reduce((s, p) => s + (p.isCredit ? 0 : Number(p.amount) || 0), 0);
+  const pendingHtml =
+    pendingHolds.length > 0
+      ? `
+    <div class="card" style="margin-bottom:16px;border-color:color-mix(in srgb, var(--accent-warn) 42%, var(--border-subtle))">
+      <div class="card-header" style="margin-bottom:10px">
+        <div>
+          <h2 class="card-title">⏳ Pending Bank Holds (${pendingHolds.length})</h2>
+          <p class="card-subtitle">From latest SimpleFIN sync (${usd(pendingTotal)} pending outflows) • Already reflected in Checking Available Balance, not double-counted below</p>
+        </div>
+        <span class="pill pill-warn">Pending</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${pendingHolds
+          .map(
+            (p) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg-elevated);padding:10px 12px;border-radius:12px">
+            <div style="min-width:0">
+              <div style="font-weight:700;font-size:0.9rem">${escapeHtml(p.merchant || p.description)}</div>
+              <div style="font-size:0.76rem;color:var(--text-secondary)">
+                ${escapeHtml(p.date || "")} • ${escapeHtml(getBankAccountLabel(p.accountId, bankAccounts))}${
+                  p.cardLast4 ? ` • ${escapeHtml(getCardDisplayLabel(p.cardLast4, pncCards))}` : ""
+                }
+              </div>
+            </div>
+            <span class="mono-num" style="font-weight:800;color:${p.isCredit ? "var(--accent-ok)" : "var(--accent-warn)"}">
+              ${p.isCredit ? "+" : "-"}${usd(p.amount)}
+            </span>
+          </div>
+        `
+          )
+          .join("")}
+      </div>
+    </div>
+  `
+      : "";
 
   container.innerHTML = `
+    ${pendingHtml}
     <div class="card">
       <div class="card-header">
         <div>
@@ -3639,15 +3679,37 @@ function openSimplefinModal(triggerEl = null) {
       `
       : "";
 
+    const pendingPreviewHtml =
+      (sfMapped.pendingTransactions || []).length > 0
+        ? `
+        <div style="background:var(--bg-elevated);border:1px solid color-mix(in srgb, var(--accent-warn) 42%, var(--border-subtle));border-radius:12px;padding:10px 12px;margin-bottom:12px">
+          <div style="font-weight:700;color:var(--accent-warn);margin-bottom:6px">
+            ⏳ Pending Bank Holds (${sfMapped.pendingTransactions.length})
+          </div>
+          ${sfMapped.pendingTransactions
+            .map(
+              (p) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;font-size:0.8rem">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.date)} • ${escapeHtml(p.merchant || p.description)}</span>
+              <strong class="mono-num" style="color:${p.isCredit ? "var(--accent-ok)" : "var(--accent-warn)"}">${p.isCredit ? "+" : "-"}${usd(p.amount)}</strong>
+            </div>`
+            )
+            .join("")}
+        </div>
+      `
+        : "";
+
     resultsEl.innerHTML = `
       ${errBanner}
       <div style="margin-bottom:8px;font-weight:700;color:var(--text-primary)">Matched Bank Accounts (${sfMapped.matchedAccounts.length})</div>
       ${acctsHtml || `<div style="padding:10px">No accounts returned by SimpleFIN.</div>`}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 12px">
         <span class="pill pill-ok">${sfMapped.parsedTransactions.length} New Expense Tx</span>
+        <span class="pill pill-warn">${(sfMapped.pendingTransactions || []).length} Pending Holds</span>
         <span class="pill pill-warn">${sfMapped.duplicateCount} Duplicates Skipped</span>
         <span class="pill pill-neutral">${sfMapped.excludedCount} Transfers/Credits/Business Excluded</span>
       </div>
+      ${pendingPreviewHtml}
       ${recurringHtml}
       <button type="button" class="btn btn-primary tap-target" id="sf-apply-btn" style="width:100%">
         ${icon("check", 18)} <span>Apply Live Balances &amp; Import ${sfMapped.parsedTransactions.length} Transactions</span>
@@ -3698,6 +3760,7 @@ function openSimplefinModal(triggerEl = null) {
       const imported = sfMapped.parsedTransactions.length
         ? await store.batchImportTransactions(sfMapped.parsedTransactions, store.getDefaultMember(), null, "acct-checking")
         : 0;
+      await store.setPendingTransactions(sfMapped.pendingTransactions || []);
       let fixedDates = 0;
       for (const u of sfMapped.dateUpdates || []) {
         await store.updateTransaction(u.id, { date: u.date });

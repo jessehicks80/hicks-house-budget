@@ -84,6 +84,7 @@ export function mapSimplefinPayloadToHousehold(
 
   const matchedAccounts = [];
   const parsedTransactions = [];
+  const pendingTransactions = [];
   const dateUpdates = [];
   let duplicateCount = 0;
   let excludedCount = 0;
@@ -133,8 +134,28 @@ export function mapSimplefinPayloadToHousehold(
       return; // User explicitly chose (Ignore) for this account
     }
 
-    txs.forEach((t) => {
-      if (t.pending) return; // Skip pending holds until posted (already reflected in availableBalance)
+    txs.forEach((t, idx) => {
+      if (t.pending) {
+        const pRawAmt = parseFloat(t.amount);
+        const pDesc = String(t.description || t.payee || "").trim();
+        if (Number.isFinite(pRawAmt) && pRawAmt !== 0 && pDesc && !isInternalTransferDescription(pDesc) && !containsExcludedBusinessKeyword(pDesc)) {
+          const pCat = categorizeStatementDescription(pDesc, Math.abs(pRawAmt));
+          const pRawDate = t.transacted_at || t.posted;
+          const pRawCard = extractCardLast4("", pDesc, t.memo || "");
+          pendingTransactions.push({
+            id: `sf-pending-${acct.id || "acct"}-${t.id || idx}`,
+            date: epochSecondsToIsoDate(pRawDate),
+            merchant: pCat.cleanMerchant,
+            description: pDesc,
+            amount: roundCents(Math.abs(pRawAmt)),
+            isCredit: pRawAmt > 0,
+            category: pCat.category,
+            accountId: targetAccountId || "acct-checking",
+            cardLast4: pRawCard === "5182" || pRawCard === "8167" ? pRawCard : null
+          });
+        }
+        return; // Keep pending holds separate until posted
+      }
       const rawAmt = parseFloat(t.amount);
       if (!Number.isFinite(rawAmt) || rawAmt === 0) return;
 
@@ -220,6 +241,7 @@ export function mapSimplefinPayloadToHousehold(
     errors,
     matchedAccounts,
     parsedTransactions,
+    pendingTransactions,
     dateUpdates,
     duplicateCount,
     excludedCount

@@ -513,7 +513,8 @@ test("SimpleFIN Date Matching: Uses Indiana local time for non-UTC-midnight time
         transactions: [
           { id: "tx-est", posted: dec7EveningEst, amount: "-45.00", description: "KROGER #0912" },
           { id: "tx-str", posted: "2026-12-06", amount: "-19.99", description: "CHEWY.COM" },
-          { id: "tx-0", posted: 0, transacted_at: dec5UtcMidnight, amount: "-12.00", description: "MEIJER" }
+          { id: "tx-0", posted: 0, transacted_at: dec5UtcMidnight, amount: "-12.00", description: "MEIJER" },
+          { id: "tx-pend", pending: true, transacted_at: dec5UtcMidnight, amount: "-33.50", description: "SPEEDWAY *8167" }
         ]
       }
     ]
@@ -536,4 +537,7 @@ test("SimpleFIN Date Matching: Uses Indiana local time for non-UTC-midnight time
   assert.equal(mapped.parsedTransactions.length, 2);
   assert.equal(mapped.parsedTransactions[0].isoDate, "2026-12-06");
   assert.equal(mapped.parsedTransactions[1].isoDate, "2026-12-05");
+  assert.equal(mapped.pendingTransactions.length, 1);
+  assert.equal(mapped.pendingTransactions[0].amount, 33.5);
+  assert.equal(mapped.pendingTransactions[0].cardLast4, "8167");
 });
