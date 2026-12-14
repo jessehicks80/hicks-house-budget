@@ -1179,6 +1179,136 @@ export class HouseholdStore {
     return clean;
   }
 
+  async applySimplefinSyncResult(sfMapped = {}) {
+    const matchedAccounts = Array.isArray(sfMapped.matchedAccounts) ? sfMapped.matchedAccounts : [];
+    const parsedTransactions = Array.isArray(sfMapped.parsedTransactions) ? sfMapped.parsedTransactions : [];
+    const pendingTransactions = Array.isArray(sfMapped.pendingTransactions) ? sfMapped.pendingTransactions.slice(0, 100) : [];
+    const dateUpdates = Array.isArray(sfMapped.dateUpdates) ? sfMapped.dateUpdates : [];
+    const effectiveMember = this.getDefaultMember();
+    const ops = [];
+
+    // 1. Update matched bank account balances in memory
+    let updatedAccts = 0;
+    const existingAccounts = Array.isArray(this.data.profile.bankAccounts)
+      ? [...this.data.profile.bankAccounts]
+      : createDefaultBankAccounts();
+    const existingIds = new Set(existingAccounts.map((a) => a.id));
+    for (const def of createDefaultBankAccounts()) {
+      if (!existingIds.has(def.id)) existingAccounts.push(def);
+    }
+    const nextAccounts = existingAccounts.map((acct) => {
+      const match = matchedAccounts.find((a) => a.targetAccountId && normalizeAccountId(a.targetAccountId) === acct.id);
+      if (!match) return acct;
+      updatedAccts++;
+      return {
+        ...acct,
+        balance: roundCents(match.availableBalance),
+        updatedDate: match.balanceIsoDate || this.todayIso,
+        needsVerify: false
+      };
+    });
+    this.data.profile.bankAccounts = nextAccounts;
+    this.data.profile.pendingTransactions = pendingTransactions;
+    this.data.profile.updatedAt = new Date().toISOString();
+
+    // 2. Import new posted SimpleFIN transactions
+    const created = [];
+    const knownCards = Array.isArray(this.data.profile?.pncCards) ? this.data.profile.pncCards : [];
+    parsedTransactions.forEach((row, idx) => {
+      const txId = `tx-csv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      const cardLast4 = normalizeCardLast4(row.cardLast4) || null;
+      const cardMeta = cardLast4
+        ? knownCards.find((c) => normalizeCardLast4(c.last4) === cardLast4)
+        : null;
+      const tx = {
+        id: txId,
+        date: row.isoDate,
+        merchant: row.cleanMerchant,
+        description: row.rawDescription,
+        amount: roundCents(row.amount),
+        category: row.category,
+        accountId: normalizeAccountId(row.accountId || "acct-checking"),
+        cardLast4: cardMeta ? cardLast4 : null,
+        loggedBy: cardMeta?.owner || effectiveMember,
+        loggedByEmail: this.syncStatus?.authUser?.email || null,
+        source: row.simplefinTxId ? "simplefin_sync" : "csv_import",
+        ...(row.simplefinTxId ? { simplefinTxId: row.simplefinTxId } : {}),
+        linkedBillId: row.matchedBillId || null,
+        notes: row.notes || "SimpleFIN Live Bank Sync",
+        fingerprint: row.fingerprint,
+        createdAt: new Date().toISOString()
+      };
+      created.push(tx);
+      ops.push({ kind: "setTransaction", item: tx });
+
+      if (row.matchedBillId) {
+        const mKey = row.isoDate.slice(0, 7);
+        const sKey = `${mKey}_${row.matchedBillId}`;
+        if (!this.data.billStatuses[sKey] || this.data.billStatuses[sKey].status !== "paid") {
+          const nextStatus = {
+            ...(this.data.billStatuses[sKey] || {}),
+            monthKey: mKey,
+            billId: row.matchedBillId,
+            status: "paid",
+            paidAmount: roundCents(row.amount),
+            paidAt: row.isoDate,
+            paidBy: effectiveMember,
+            transactionId: txId,
+            notes: "Auto-marked Paid via SimpleFIN Sync"
+          };
+          this.data.billStatuses[sKey] = nextStatus;
+          ops.push({ kind: "setBillStatus", key: sKey, item: nextStatus });
+        }
+      }
+    });
+    if (created.length) {
+      this.data.transactions = [...created, ...this.data.transactions];
+    }
+
+    // 3. Apply any date corrections to previously-synced transactions
+    let fixedDates = 0;
+    if (dateUpdates.length) {
+      const updateMap = new Map(dateUpdates.map((u) => [u.id, u.date]));
+      this.data.transactions = this.data.transactions.map((tx) => {
+        const nextDate = updateMap.get(tx.id);
+        if (!nextDate || tx.date === nextDate) return tx;
+        fixedDates++;
+        const updatedTx = {
+          ...tx,
+          date: nextDate,
+          fingerprint: buildTransactionFingerprint(nextDate, tx.amount, tx.merchant)
+        };
+        ops.push({ kind: "setTransaction", item: updatedTx });
+        return updatedTx;
+      });
+    }
+
+    // 4. Daily Check-In (+15 XP)
+    const prevLvl = getLevelInfo(this.data.profile.gamification?.xpTotal || 0).level;
+    const checkinRes = applyDailyCheckin(
+      this.data.profile.gamification,
+      this.todayIso,
+      effectiveMember,
+      "SimpleFIN Live Bank Sync"
+    );
+    if (!checkinRes.alreadyCheckedIn && checkinRes.awardedXp > 0) {
+      this.data.profile.gamification = checkinRes.gamification;
+    }
+
+    ops.push({ kind: "profileFields" });
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+    this._notify();
+
+    const newLvl = getLevelInfo(this.data.profile.gamification?.xpTotal || 0).level;
+    return {
+      updatedAccts,
+      imported: created.length,
+      fixedDates,
+      pendingCount: pendingTransactions.length,
+      checkinRes: { ...checkinRes, leveledUp: newLvl > prevLvl, newLevel: newLvl }
+    };
+  }
+
   async resetDemoData() {
     this.data = this.adapter.resetLocalToSeed();
     await this.adapter.persistStateChange(this.data, { type: "full" });

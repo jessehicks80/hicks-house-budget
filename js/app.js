@@ -3749,32 +3749,30 @@ function openSimplefinModal(triggerEl = null) {
       });
     });
 
-    resultsEl.querySelector("#sf-apply-btn")?.addEventListener("click", async () => {
-      let updatedAccts = 0;
-      for (const a of sfMapped.matchedAccounts) {
-        if (a.targetAccountId) {
-          await store.setBankAccountBalance(a.targetAccountId, a.availableBalance, a.balanceIsoDate);
-          updatedAccts++;
+    resultsEl.querySelector("#sf-apply-btn")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
+      const spanEl = btn.querySelector("span");
+      const origLabel = spanEl ? spanEl.textContent : "";
+      btn.disabled = true;
+      if (spanEl) spanEl.textContent = "Applying Live Balances & Transactions...";
+      try {
+        const res = await store.applySimplefinSyncResult(sfMapped);
+        closeModal();
+        if (res.checkinRes?.awardedXp > 0) {
+          launchCelebrationConfetti();
+          showToast(
+            `Synced ${res.updatedAccts} balance${res.updatedAccts === 1 ? "" : "s"} & ${res.imported} tx • +${res.checkinRes.awardedXp} XP (🔥 ${res.checkinRes.gamification.streak}d streak)!`
+          );
+        } else {
+          showToast(
+            `Synced ${res.updatedAccts} account balance${res.updatedAccts === 1 ? "" : "s"} & imported ${res.imported} transaction${res.imported === 1 ? "" : "s"}!`
+          );
         }
-      }
-      const imported = sfMapped.parsedTransactions.length
-        ? await store.batchImportTransactions(sfMapped.parsedTransactions, store.getDefaultMember(), null, "acct-checking")
-        : 0;
-      await store.setPendingTransactions(sfMapped.pendingTransactions || []);
-      let fixedDates = 0;
-      for (const u of sfMapped.dateUpdates || []) {
-        await store.updateTransaction(u.id, { date: u.date });
-        fixedDates++;
-      }
-      const checkinRes = await store.checkInToday("SimpleFIN Live Bank Sync");
-      closeModal();
-      if (checkinRes?.awardedXp > 0) {
-        launchCelebrationConfetti();
-        showToast(
-          `Synced ${updatedAccts} balance${updatedAccts === 1 ? "" : "s"} & ${imported} tx • +${checkinRes.awardedXp} XP (🔥 ${checkinRes.gamification.streak}d streak)!`
-        );
-      } else {
-        showToast(`Synced ${updatedAccts} account balance${updatedAccts === 1 ? "" : "s"} & imported ${imported} transaction${imported === 1 ? "" : "s"}!`);
+      } catch (err) {
+        btn.disabled = false;
+        if (spanEl) spanEl.textContent = origLabel;
+        showToast(`Could not apply SimpleFIN sync: ${err?.message || "Please try again."}`);
       }
     });
   };
