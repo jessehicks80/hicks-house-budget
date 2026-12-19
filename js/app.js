@@ -1539,6 +1539,7 @@ function renderBillsAndCalendarView(snapshot) {
             ${icon("plus", 15)} <span>Add Bill</span>
           </button>
           <button type="button" class="btn btn-sm tap-target" data-jump-month="2026-11">Nov 2026</button>
+                    <button type="button" class="btn btn-sm tap-target" data-jump-month="2026-12">Dec 2026 (Now)</button>
           <button type="button" class="btn btn-sm tap-target" data-jump-month="2027-01">Jan 2027 (Laurie Ins.)</button>
           <button type="button" class="btn btn-sm tap-target" data-jump-month="2027-02">Feb 2027 (Rogue $596)</button>
           <button type="button" class="btn btn-sm btn-sage tap-target" data-jump-month="2027-03">Mar 2027 (3-Paycheck Mo!)</button>
