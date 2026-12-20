@@ -253,28 +253,33 @@ export class HouseholdSyncAdapter {
     };
 
     // Always bind real-time listeners first (served immediately from IndexedDB persistentLocalCache even offline!)
-    this._subscribeRealtime();
+    // If local edits are unsynced from a prior session, flush them to Firestore FIRST before letting remote snapshots overwrite!
+    const wasDirtyOffline = this.hasUnsyncedLocalEdits();
     this.mode = typeof navigator !== "undefined" && !navigator.onLine ? "offline_cached" : "firebase";
+    if (!wasDirtyOffline) {
+      this._subscribeRealtime();
+    }
     this._emitStatus();
 
     try {
       const localSnapshot = this.loadLocalState();
-      const wasDirtyOffline = this.hasUnsyncedLocalEdits();
       const rootSnap = await fsMod.getDoc(householdRef);
 
       if (!rootSnap.exists()) {
         await this.migrateStateToFirebase(localSnapshot, false);
       } else if (wasDirtyOffline) {
-        // Merge unsynced offline transactions & billStatuses upward without deleting cloud items!
         await this.migrateStateToFirebase(localSnapshot, false);
       }
+      if (wasDirtyOffline) {
+        this._subscribeRealtime();
+      }
     } catch (err) {
-      // Offline or transient read failure — keep IndexedDB listeners active cleanly!
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         this.mode = "offline_cached";
       } else {
         this._recordAuthError(err);
       }
+      this._subscribeRealtime();
       this._emitStatus();
     }
   }
@@ -354,11 +359,12 @@ export class HouseholdSyncAdapter {
       fsMod.onSnapshot(
         householdRef,
         (snap) => {
+          if (this.hasUnsyncedLocalEdits()) return;
           if (snap.exists()) {
             const live = this.loadLocalState();
             const data = snap.data();
             live.profile = { ...live.profile, ...(data.profile || {}) };
-            this.saveLocalState(live, this.hasUnsyncedLocalEdits());
+            this.saveLocalState(live, false);
             this.onRemoteStateChange({ ...live }, "firestore_profile");
           }
         },
@@ -370,10 +376,11 @@ export class HouseholdSyncAdapter {
       fsMod.onSnapshot(
         fsMod.collection(db, "households", hId, "obligations"),
         (qSnap) => {
+          if (this.hasUnsyncedLocalEdits()) return;
           if (!qSnap.empty) {
             const live = this.loadLocalState();
             live.obligations = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-            this.saveLocalState(live, this.hasUnsyncedLocalEdits());
+            this.saveLocalState(live, false);
             this.onRemoteStateChange({ ...live }, "firestore_obligations");
           }
         },
@@ -506,9 +513,11 @@ export class HouseholdSyncAdapter {
       }
       this.pendingWriteWarning = null;
       localStorage.removeItem(LOCAL_DIRTY_FLAG);
+      this._emitStatus();
     } catch (err) {
       this.saveLocalState(nextState, true);
-      this.pendingWriteWarning = "Saved locally — cloud sync queued until connection restores.";
+      const code = String(err?.code || err?.message || "sync-error");
+      this.pendingWriteWarning = `Cloud save failed (${code.slice(0, 48)}) — saved locally on this device.`;
       this._emitStatus();
       console.warn("Firestore sync write queued locally:", err);
     }

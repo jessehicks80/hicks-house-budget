@@ -342,8 +342,13 @@ function renderApp(snapshot) {
   const syncIconEl = document.getElementById("sync-status-icon");
   const syncLabelEl = document.getElementById("sync-status-label");
   if (syncStatus.mode === "firebase" && syncStatus.authUser) {
-    syncIconEl.innerHTML = icon("cloud", 17);
-    syncLabelEl.textContent = `${syncStatus.authUser.member} • Live Sync`;
+    if (syncStatus.pendingWriteWarning || syncStatus.hasUnsyncedEdits) {
+      syncIconEl.innerHTML = icon("alert", 17);
+      syncLabelEl.textContent = "Unsynced • Tap";
+    } else {
+      syncIconEl.innerHTML = icon("cloud", 17);
+      syncLabelEl.textContent = `${syncStatus.authUser.member} • Saved`;
+    }
   } else if (syncStatus.mode === "offline_cached" && syncStatus.authUser) {
     syncIconEl.innerHTML = icon("cloudOff", 17);
     syncLabelEl.textContent = `${syncStatus.authUser.member} • Offline Cache`;
