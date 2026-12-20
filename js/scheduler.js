@@ -216,6 +216,14 @@ export function resolveObligationForMonth(obligation, monthKey, settings = {}, b
 
   let effectiveAmount = roundCents(obligation.amount ?? 0);
 
+  if (
+    obligation.seasonalMonthlySchedule &&
+    typeof obligation.seasonalMonthlySchedule === "object" &&
+    obligation.seasonalMonthlySchedule[month] !== undefined
+  ) {
+    effectiveAmount = roundCents(obligation.seasonalMonthlySchedule[month]);
+  }
+
   if (obligation.isBubbaWetFood) {
     effectiveAmount =
       settings.bubbaFoodMode === "per_shipment"

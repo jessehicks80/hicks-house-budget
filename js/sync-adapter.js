@@ -343,7 +343,6 @@ export class HouseholdSyncAdapter {
     if (!this.fb) return;
     const { fsMod, db, householdRef } = this.fb;
     const hId = HOUSEHOLD_SETTINGS.householdId;
-    const live = this.loadLocalState();
 
     const onSnapErr = (err) => {
       console.warn("Firestore listener warning:", err?.message || err);
@@ -356,9 +355,10 @@ export class HouseholdSyncAdapter {
         householdRef,
         (snap) => {
           if (snap.exists()) {
+            const live = this.loadLocalState();
             const data = snap.data();
             live.profile = { ...live.profile, ...(data.profile || {}) };
-            this.saveLocalState(live, false);
+            this.saveLocalState(live, this.hasUnsyncedLocalEdits());
             this.onRemoteStateChange({ ...live }, "firestore_profile");
           }
         },
@@ -371,8 +371,9 @@ export class HouseholdSyncAdapter {
         fsMod.collection(db, "households", hId, "obligations"),
         (qSnap) => {
           if (!qSnap.empty) {
+            const live = this.loadLocalState();
             live.obligations = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-            this.saveLocalState(live, false);
+            this.saveLocalState(live, this.hasUnsyncedLocalEdits());
             this.onRemoteStateChange({ ...live }, "firestore_obligations");
           }
         },
@@ -384,10 +385,15 @@ export class HouseholdSyncAdapter {
       fsMod.onSnapshot(
         fsMod.collection(db, "households", hId, "billStatuses"),
         (qSnap) => {
+          if (this.hasUnsyncedLocalEdits()) return;
+          const live = this.loadLocalState();
           const map = {};
           qSnap.docs.forEach((d) => {
             map[d.id] = d.data();
           });
+          if (Object.keys(map).length === 0 && Object.keys(live.billStatuses || {}).length > 0 && qSnap.metadata?.fromCache) {
+            return;
+          }
           live.billStatuses = map;
           this.saveLocalState(live, false);
           this.onRemoteStateChange({ ...live }, "firestore_billStatuses");
@@ -400,6 +406,11 @@ export class HouseholdSyncAdapter {
       fsMod.onSnapshot(
         fsMod.collection(db, "households", hId, "transactions"),
         (qSnap) => {
+          if (this.hasUnsyncedLocalEdits()) return;
+          const live = this.loadLocalState();
+          if (qSnap.empty && (live.transactions || []).length > 0 && qSnap.metadata?.fromCache) {
+            return;
+          }
           live.transactions = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
           this.saveLocalState(live, false);
           this.onRemoteStateChange({ ...live }, "firestore_transactions");
@@ -411,7 +422,7 @@ export class HouseholdSyncAdapter {
 
   async persistStateChange(nextState, patch = null) {
     const isConnected = (this.mode === "firebase" || this.mode === "offline_cached") && this.fb && this.authUser;
-    this.saveLocalState(nextState, !isConnected);
+    this.saveLocalState(nextState, true);
     if (!isConnected) return;
 
     const { fsMod, db, householdRef } = this.fb;
@@ -494,6 +505,7 @@ export class HouseholdSyncAdapter {
         await batch.commit();
       }
       this.pendingWriteWarning = null;
+      localStorage.removeItem(LOCAL_DIRTY_FLAG);
     } catch (err) {
       this.saveLocalState(nextState, true);
       this.pendingWriteWarning = "Saved locally — cloud sync queued until connection restores.";

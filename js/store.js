@@ -88,7 +88,10 @@ function upgradeHouseholdDataSchema(incoming) {
   }
 
   // Ensure new `matchKeywords` & `isCashOutflowSinking` metadata are present on seeded obligations
-  const seedObs = new Map(createInitialHouseholdSeed().obligations.map((o) => [o.id, o]));
+  const freshSeed = createInitialHouseholdSeed();
+  const seedObs = new Map(freshSeed.obligations.map((o) => [o.id, o]));
+  const needsUtilityUpgrade = incoming.profile.settings.utilitySchemaVersion !== 2;
+  let didUpgradeUtilities = false;
   const removedDuplicateBillIds = [];
   const hasSeedMortgage = (incoming.obligations || []).some((o) => o.id === "bill-mortgage");
   const mortgageRef = seedObs.get("bill-mortgage");
@@ -119,6 +122,9 @@ function upgradeHouseholdDataSchema(incoming) {
     .map((ob) => {
       const ref = seedObs.get(ob.id);
       if (!ref) return ob;
+      if (needsUtilityUpgrade && (ob.id === "bill-ninestar-electric" || ob.id === "bill-centerpoint-gas")) {
+        return { ...ref };
+      }
       const mergedKeywords = Array.from(
         new Set([...(ref.matchKeywords || []), ...(ob.matchKeywords || [])])
       );
@@ -130,10 +136,36 @@ function upgradeHouseholdDataSchema(incoming) {
         ...ref,
         ...ob,
         name: nextName,
+        seasonalMonthlySchedule: ob.seasonalMonthlySchedule || ref.seasonalMonthlySchedule,
         matchKeywords: mergedKeywords,
         isCashOutflowSinking: ob.isCashOutflowSinking ?? ref.isCashOutflowSinking
       };
     });
+
+  if (needsUtilityUpgrade) {
+    incoming.billStatuses = {
+      ...freshSeed.billStatuses,
+      ...(incoming.billStatuses || {}),
+      "2026-11_bill-ninestar-electric": freshSeed.billStatuses["2026-11_bill-ninestar-electric"],
+      "2026-11_bill-centerpoint-gas": freshSeed.billStatuses["2026-11_bill-centerpoint-gas"],
+      "2026-12_bill-mortgage": freshSeed.billStatuses["2026-12_bill-mortgage"],
+      "2026-12_bill-ninestar-electric": freshSeed.billStatuses["2026-12_bill-ninestar-electric"],
+      "2026-12_bill-centerpoint-gas": freshSeed.billStatuses["2026-12_bill-centerpoint-gas"],
+      "2027-01_bill-ninestar-electric": freshSeed.billStatuses["2027-01_bill-ninestar-electric"]
+    };
+
+    const existingTxs = incoming.transactions || [];
+    const existingIds = new Set(existingTxs.map((t) => t.id));
+    const existingBillMonths = new Set(
+      existingTxs.filter((t) => t.linkedBillId && t.date).map((t) => `${t.date.slice(0, 7)}_${t.linkedBillId}`)
+    );
+    const toPrepend = freshSeed.transactions.filter(
+      (stx) => !existingIds.has(stx.id) && !(stx.linkedBillId && existingBillMonths.has(`${stx.date.slice(0, 7)}_${stx.linkedBillId}`))
+    );
+    incoming.transactions = [...toPrepend, ...existingTxs];
+    incoming.profile.settings.utilitySchemaVersion = 2;
+    didUpgradeUtilities = true;
+  }
 
   // Remap billStatuses & transactions if duplicate mortgage obligations were removed
   if (removedDuplicateBillIds.length > 0 && incoming.billStatuses) {
@@ -192,7 +224,7 @@ function upgradeHouseholdDataSchema(incoming) {
     });
   }
 
-  return { state: incoming, didUpgradeIncome, didCleanupCards, removedDuplicateBillIds, updatedTransactions };
+  return { state: incoming, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, removedDuplicateBillIds, updatedTransactions };
 }
 
 export class HouseholdStore {
@@ -208,14 +240,28 @@ export class HouseholdStore {
     this.data = createInitialHouseholdSeed();
     this.syncStatus = { mode: "local", configured: false };
     this.lastDeletedTransaction = null;
+    this._didRunUtilityUpgrade = false;
     this.listeners = new Set();
 
     this.adapter = new HouseholdSyncAdapter(
       (incomingData) => {
-        const { state, didUpgradeIncome, didCleanupCards, removedDuplicateBillIds, updatedTransactions } =
+        const { state, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, removedDuplicateBillIds, updatedTransactions } =
           upgradeHouseholdDataSchema(incomingData);
         this.data = state;
-        if (didUpgradeIncome) {
+        if (didUpgradeUtilities && !this._didRunUtilityUpgrade) {
+          this._didRunUtilityUpgrade = true;
+          const ops = [
+            { kind: "profileFields" },
+            ...this.data.obligations
+              .filter((o) => o.id === "bill-ninestar-electric" || o.id === "bill-centerpoint-gas")
+              .map((item) => ({ kind: "setObligation", item })),
+            ...Object.entries(this.data.billStatuses).map(([key, item]) => ({ kind: "setBillStatus", key, item })),
+            ...this.data.transactions
+              .filter((t) => String(t.id).startsWith("tx-seed-"))
+              .map((item) => ({ kind: "setTransaction", item }))
+          ];
+          this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+        } else if (didUpgradeIncome) {
           this.adapter.persistStateChange(this.data, {
             type: "profileField",
             field: "incomeStreams",
@@ -612,7 +658,12 @@ export class HouseholdStore {
     const payAmount = roundCents(
       customAmount ?? (isPolicyRenewal && resolvedBill.renewalCashDue > 0 ? resolvedBill.renewalCashDue : resolvedBill.effectiveAmount)
     );
-    const payDate = monthKey === this.todayIso.slice(0, 7) ? this.todayIso : (resolvedBill.dueDateIso || `${monthKey}-01`);
+    const payDate =
+      resolvedBill.autoPay && resolvedBill.dueDateIso
+        ? resolvedBill.dueDateIso
+        : monthKey === this.todayIso.slice(0, 7)
+        ? this.todayIso
+        : resolvedBill.dueDateIso || `${monthKey}-01`;
     const txId = `tx-bill-${monthKey}-${billId}-${Date.now()}`;
 
     const tx = {
@@ -720,6 +771,34 @@ export class HouseholdStore {
       leveledUp: newLvl > prevLvl,
       newLevel: newLvl
     };
+  }
+
+  async updateBillPaidDate(billId, monthKey, newPaidDateIso) {
+    if (!newPaidDateIso || !/^\d{4}-\d{2}-\d{2}$/.test(newPaidDateIso)) return;
+    const statusKey = `${monthKey}_${billId}`;
+    const existing = this.data.billStatuses[statusKey];
+    if (!existing || existing.status !== "paid") return;
+
+    const updatedStatus = { ...existing, paidAt: newPaidDateIso };
+    this.data.billStatuses[statusKey] = updatedStatus;
+    const ops = [{ kind: "setBillStatus", key: statusKey, item: updatedStatus }];
+
+    if (existing.transactionId) {
+      const txIdx = this.data.transactions.findIndex((t) => t.id === existing.transactionId);
+      if (txIdx !== -1) {
+        const prevTx = this.data.transactions[txIdx];
+        const nextTx = {
+          ...prevTx,
+          date: newPaidDateIso,
+          fingerprint: buildTransactionFingerprint(newPaidDateIso, prevTx.amount, prevTx.merchant)
+        };
+        this.data.transactions[txIdx] = nextTx;
+        ops.push({ kind: "setTransaction", item: nextTx });
+      }
+    }
+
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+    this._notify();
   }
 
   async checkInToday(reason = "Daily Check-In") {

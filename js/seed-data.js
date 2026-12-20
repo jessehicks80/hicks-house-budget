@@ -216,9 +216,10 @@ export function createInitialHouseholdSeed() {
         bubbaFoodMode: "run_rate", // 'run_rate' ($112.50/mo) | 'per_shipment' ($45.00)
         primeBillingMode: "monthly", // 'monthly' ($14.99) | 'annual' ($139/yr = $11.58/mo)
         costcoTier: "gold", // 'gold' ($65/yr = $5.42/mo) | 'executive' ($130/yr = $10.83/mo)
-        incomeSchemaVersion: 2
+        incomeSchemaVersion: 2,
+        utilitySchemaVersion: 2
       },
-      updatedAt: "2026-11-27T17:45:00.000Z"
+      updatedAt: "2026-12-20T17:30:00.000Z"
     },
 
     obligations: [
@@ -245,14 +246,28 @@ export function createInitialHouseholdSeed() {
         group: "housing",
         kind: "fixed_bill",
         category: "Housing & Utilities",
-        amount: 333.00,
+        amount: 290.00,
+        seasonalMonthlySchedule: {
+          1: 290.00, // Verified 12/14/26 bill due 01/05/2027 (1,652 kWh)
+          2: 305.00,
+          3: 290.00,
+          4: 280.00,
+          5: 285.00,
+          6: 330.00,
+          7: 385.00,
+          8: 395.00,
+          9: 392.00, // Verified Sep 2026 bill (2,402 kWh)
+          10: 349.00,
+          11: 349.00, // Verified 10/16/26 bill due 11/05/2026 (2,041 kWh)
+          12: 295.00  // Verified 11/13/26 bill due 12/05/2026 (1,663 kWh)
+        },
         dueDay: 5,
         cadence: "monthly",
         autoPay: false,
-        badgeText: "Variable Avg",
+        badgeText: "3-Tier TOU Curve",
         matchKeywords: ["NINESTAR CONNECT ELECTRIC", "NINESTAR ELECTRIC"],
         icon: "zap",
-        notes: "Variable monthly electric average (Greenfield, IN)",
+        notes: "3-Tier Real-Time TOU (Acct #1216602006) — Jan 5 bill confirmed at $290.00 (1,652 kWh)",
         needsVerify: false
       },
       {
@@ -292,14 +307,29 @@ export function createInitialHouseholdSeed() {
         group: "housing",
         kind: "fixed_bill",
         category: "Housing & Utilities",
-        amount: 100.00,
-        dueDay: 30,
+        amount: 69.19,
+        seasonalMonthlySchedule: {
+          1: 124.00, // Peak winter (~107 THM @ $1/THM + $17.03 base)
+          2: 118.00, // Peak winter (~101 THM)
+          3: 78.00,
+          4: 42.00,
+          5: 17.03,
+          6: 17.03,
+          7: 17.03,
+          8: 17.03,
+          9: 17.03,
+          10: 17.03, // Verified 09/09-10/08 bill (0 THM)
+          11: 20.93, // Verified 10/09-11/06 bill due 11/30 (3.18 THM)
+          12: 69.19  // Verified 11/07-12/07 bill due 12/28 (51.99 THM)
+        },
+        dueDay: 28,
         cadence: "monthly",
         autoPay: false,
+        badgeText: "Seasonal HDD Curve",
         isEstimatedEmailBill: true,
         matchKeywords: ["CENTERPOINT", "VECTREN"],
         icon: "flame",
-        notes: "Estimated seasonal average — update each month when CenterPoint email arrives",
+        notes: "Furnace-only gas (Acct #6404449067-6) — $17.03 summer base; Dec bill $69.19 paid 12/19",
         needsVerify: false
       },
 
@@ -564,7 +594,7 @@ export function createInitialHouseholdSeed() {
       }
     ],
 
-    // Pre-seed the confirmed Nov 2, 2026 Rate/Newrez Draft ACH payment from statement screenshot
+    // Pre-seed confirmed Rate mortgage & verified NineStar + CenterPoint statements
     billStatuses: {
       "2026-11_bill-mortgage": {
         monthKey: "2026-11",
@@ -575,10 +605,141 @@ export function createInitialHouseholdSeed() {
         paidBy: "Jesse",
         transactionId: "tx-seed-mortgage-2026-11",
         notes: "Applied Nov 2, 2026 — Draft ACH ($175.71 Prin / $1,111.53 Int / $441.08 Escrow)"
+      },
+      "2026-11_bill-ninestar-electric": {
+        monthKey: "2026-11",
+        billId: "bill-ninestar-electric",
+        status: "paid",
+        paidAmount: 349.00,
+        statementOverrideAmount: 349.00,
+        paidAt: "2026-11-05",
+        paidBy: "Jesse",
+        transactionId: "tx-seed-ninestar-2026-11",
+        notes: "Verified NineStar statement (2,041 kWh, 09/09–10/09) — Paid"
+      },
+      "2026-11_bill-centerpoint-gas": {
+        monthKey: "2026-11",
+        billId: "bill-centerpoint-gas",
+        status: "paid",
+        paidAmount: 20.93,
+        statementOverrideAmount: 20.93,
+        paidAt: "2026-11-14",
+        paidBy: "Jesse",
+        transactionId: "tx-seed-centerpoint-2026-11",
+        notes: "Verified CenterPoint statement (3.18 THM) — Paid 11/14/2026"
+      },
+      "2026-12_bill-mortgage": {
+        monthKey: "2026-12",
+        billId: "bill-mortgage",
+        status: "paid",
+        paidAmount: 1728.32,
+        paidAt: "2026-12-01",
+        paidBy: "Jesse",
+        transactionId: "tx-seed-mortgage-2026-12",
+        notes: "Confirmed paid 12/01/2026 — Draft ACH ($176.69 Prin / $1,110.55 Int / $441.08 Escrow)"
+      },
+      "2026-12_bill-ninestar-electric": {
+        monthKey: "2026-12",
+        billId: "bill-ninestar-electric",
+        status: "paid",
+        paidAmount: 295.00,
+        statementOverrideAmount: 295.00,
+        paidAt: "2026-12-05",
+        paidBy: "Jesse",
+        transactionId: "tx-seed-ninestar-2026-12",
+        notes: "Verified NineStar statement (1,663 kWh, 10/09–11/09) — Paid"
+      },
+      "2026-12_bill-centerpoint-gas": {
+        monthKey: "2026-12",
+        billId: "bill-centerpoint-gas",
+        status: "paid",
+        paidAmount: 69.19,
+        statementOverrideAmount: 69.19,
+        paidAt: "2026-12-19",
+        paidBy: "Jesse",
+        transactionId: "tx-seed-centerpoint-2026-12",
+        notes: "Verified CenterPoint statement (51.99 THM, due 12/28) — Paid 12/19/2026"
+      },
+      "2027-01_bill-ninestar-electric": {
+        monthKey: "2027-01",
+        billId: "bill-ninestar-electric",
+        status: "pending",
+        statementOverrideAmount: 290.00,
+        notes: "Verified 12/14/2026 NineStar statement (1,652 kWh, 11/09–12/09) — Due 01/05/2027"
       }
     },
 
     transactions: [
+      {
+        id: "tx-seed-centerpoint-2026-12",
+        date: "2026-12-19",
+        merchant: "CenterPoint Energy Natural Gas",
+        description: "CenterPoint Energy Natural Gas (2026-12 — 51.99 THM)",
+        amount: 69.19,
+        category: "Housing & Utilities",
+        loggedBy: "Jesse",
+        source: "bill_pay",
+        linkedBillId: "bill-centerpoint-gas",
+        notes: "11/07–12/07 statement (due 12/28/2026) — Paid 12/19/2026",
+        fingerprint: "2026-12-19|6919|CENTERPOINTENERGYNATURAL",
+        createdAt: "2026-12-19T15:00:00.000Z"
+      },
+      {
+        id: "tx-seed-ninestar-2026-12",
+        date: "2026-12-05",
+        merchant: "NineStar Connect Electric",
+        description: "NineStar Connect Electric (2026-12 — 1,663 kWh)",
+        amount: 295.00,
+        category: "Housing & Utilities",
+        loggedBy: "Jesse",
+        source: "bill_pay",
+        linkedBillId: "bill-ninestar-electric",
+        notes: "10/09–11/09 statement (1,663 kWh) — Paid",
+        fingerprint: "2026-12-05|29500|NINESTARCONNECTELECTRIC",
+        createdAt: "2026-12-05T12:00:00.000Z"
+      },
+      {
+        id: "tx-seed-mortgage-2026-12",
+        date: "2026-12-01",
+        merchant: "Rate Mortgage",
+        description: "Rate Mortgage (2026-12 — Draft ACH)",
+        amount: 1728.32,
+        category: "Housing & Utilities",
+        loggedBy: "Jesse",
+        source: "bill_pay",
+        linkedBillId: "bill-mortgage",
+        notes: "Confirmed paid 12/01/2026 — Draft ACH",
+        fingerprint: "2026-12-01|172832|RATEMORTGAGE",
+        createdAt: "2026-12-01T09:00:00.000Z"
+      },
+      {
+        id: "tx-seed-centerpoint-2026-11",
+        date: "2026-11-14",
+        merchant: "CenterPoint Energy Natural Gas",
+        description: "CenterPoint Energy Natural Gas (2026-11 — 3.18 THM)",
+        amount: 20.93,
+        category: "Housing & Utilities",
+        loggedBy: "Jesse",
+        source: "bill_pay",
+        linkedBillId: "bill-centerpoint-gas",
+        notes: "10/09–11/06 statement (3.18 THM) — Paid 11/14/2026",
+        fingerprint: "2026-11-14|2093|CENTERPOINTENERGYNATURAL",
+        createdAt: "2026-11-14T12:00:00.000Z"
+      },
+      {
+        id: "tx-seed-ninestar-2026-11",
+        date: "2026-11-05",
+        merchant: "NineStar Connect Electric",
+        description: "NineStar Connect Electric (2026-11 — 2,041 kWh)",
+        amount: 349.00,
+        category: "Housing & Utilities",
+        loggedBy: "Jesse",
+        source: "bill_pay",
+        linkedBillId: "bill-ninestar-electric",
+        notes: "09/09–10/09 statement (2,041 kWh) — Paid",
+        fingerprint: "2026-11-05|34900|NINESTARCONNECTELECTRIC",
+        createdAt: "2026-11-05T12:00:00.000Z"
+      },
       {
         id: "tx-seed-mortgage-2026-11",
         date: "2026-11-02",

@@ -1588,6 +1588,12 @@ function renderBillsAndCalendarView(snapshot) {
     });
   });
 
+  container.querySelectorAll("[data-edit-paid-date]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      openEditPaidDateModal(btn.getAttribute("data-edit-paid-date"), selectedMonth, e.currentTarget);
+    });
+  });
+
   container.querySelectorAll("[data-centerpoint-modal]").forEach((btn) => {
     btn.addEventListener("click", (e) => openCenterPointModal(e.currentTarget));
   });
@@ -1678,7 +1684,13 @@ function renderBillCardHtml(item, settings) {
         </div>
 
         <div class="bill-badges">
-          ${item.alert ? `<span class="pill ${alertPillClass}">${escapeHtml(item.alert.label)}</span>` : ""}
+          ${
+            item.alert
+              ? item.isPaid
+                ? `<button type="button" class="pill ${alertPillClass} pill-interactive" data-edit-paid-date="${item.id}" title="Click to change paid date">${escapeHtml(item.alert.label)} ✎</button>`
+                : `<span class="pill ${alertPillClass}">${escapeHtml(item.alert.label)}</span>`
+              : ""
+          }
           ${item.isReconciledByTx && !item.isPaid ? `<span class="pill pill-ok">✓ Matched in CSV (${usd(item.reconciledAmount)})</span>` : ""}
           ${item.autoPay ? `<span class="pill pill-ok">⚡ ${escapeHtml(item.autoPayLabel || "Auto-Pay")}</span>` : ""}
           ${item.badgeText ? `<span class="pill pill-neutral">${escapeHtml(item.badgeText)}</span>` : ""}
@@ -3091,6 +3103,45 @@ function openCenterPointModal(triggerEl = null) {
     await store.updateCenterPointBill(snap.selectedMonth, val, root.querySelector("#cp-update-default").checked);
     closeModal();
     showToast(`CenterPoint Energy updated to ${usd(val)} for ${snap.summary.monthLabel}`);
+  });
+}
+
+/* 2b. Edit Paid Date Modal */
+function openEditPaidDateModal(billId, monthKey, triggerEl = null) {
+  const ob = store.data.obligations.find((o) => o.id === billId);
+  const st = store.data.billStatuses[`${monthKey}_${billId}`];
+  if (!ob || !st) return;
+
+  showModalHtml(
+    `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3 style="margin:0;font-size:1.06rem">${icon("calendar", 18)} Edit Paid Date</h3>
+      <button type="button" class="btn btn-sm tap-target" data-close-modal="1" aria-label="Close Dialog">${icon("x", 16)}</button>
+    </div>
+
+    <p style="font-size:0.83rem;color:var(--text-secondary);margin-top:0">
+      Update the actual date <strong>${escapeHtml(ob.name)}</strong> was paid for <strong>${monthKey}</strong>. This updates both the bill badge and the linked ledger transaction.
+    </p>
+
+    <div class="form-field">
+      <label for="epd-date">Actual Paid Date</label>
+      <input type="date" id="epd-date" class="form-input mono-num" value="${escapeHtml(st.paidAt || `${monthKey}-01`)}" />
+    </div>
+
+    <button type="button" class="btn btn-primary tap-target" id="epd-save-btn" style="width:100%">
+      ${icon("check", 18)} <span>Save Paid Date</span>
+    </button>
+  `,
+    triggerEl
+  );
+
+  const root = document.getElementById("modal-root");
+  root.querySelector("#epd-save-btn").addEventListener("click", async () => {
+    const newDate = root.querySelector("#epd-date").value;
+    if (!newDate) return;
+    await store.updateBillPaidDate(billId, monthKey, newDate);
+    closeModal();
+    showToast(`Updated paid date for ${ob.name} to ${formatUsDate(newDate)}`);
   });
 }
 

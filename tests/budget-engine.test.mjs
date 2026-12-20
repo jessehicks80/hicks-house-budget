@@ -79,11 +79,12 @@ test("Laurie's Insurance ($353.89) is Upcoming ($0) in Nov/Dec 2026 and activate
   assert.equal(laurieNov.alert.label, "Upcoming Jan 1");
 
   const decSummary = computeMonthlySummary(seed, "2026-12", "2026-11-27");
-  const janSummary = computeMonthlySummary(seed, "2027-01", "2026-11-27");
+  const janSummary = computeMonthlySummary(seed, "2027-01", "2026-12-20");
   const laurieJan = janSummary.fixedBills.find((b) => b.id === "bill-laurie-insurance");
   assert.equal(laurieJan.isBeforeEffectiveStart, false);
   assert.equal(laurieJan.effectiveAmount, 353.89);
-  assert.equal(roundCents(janSummary.fixedBillsTotal - decSummary.fixedBillsTotal), 353.89);
+  // Jan Fixed Bills steps up by Laurie's $353.89 + seasonal utility curve delta ($290+$124 vs $295+$69.19 = +$49.81) = +$403.70
+  assert.equal(roundCents(janSummary.fixedBillsTotal - decSummary.fixedBillsTotal), 403.70);
 });
 
 test("2019 Nissan Rogue Auto Insurance reserves $99.33/mo and triggers $596.00 renewal in Feb 2027 (SB-1)", () => {
@@ -195,8 +196,9 @@ test("Separated Spendable Checking EOM vs Protected Savings & Chronological CSV 
   assert.equal(novSummary.totalBankBalance, 4500.00);
   // Unpaid Fixed Bills = $850.63 + Unpaid Cash Sinking (CC Paydown $200.00) = $1,050.63
   // Spendable Checking EOM = $3,500.00 - $1,050.63 = $2,449.37 (Savings $1,000 NOT commingled!)
-  assert.equal(novSummary.projectedCheckingEom, 2449.37);
-  assert.equal(novSummary.projectedEomBankBalance, 3449.37);
+  // Nov 2026 has Mortgage ($1,728.32), NineStar Electric ($349.00), and CenterPoint Gas ($20.93) pre-marked Paid!
+  assert.equal(novSummary.projectedCheckingEom, 2882.37);
+  assert.equal(novSummary.projectedEomBankBalance, 3882.37);
 
   // Chronological oldest->newest CSV with two same-day rows on 11-24 -> picks LAST closing balance ($4,800.00)
   const csvAscending = [
