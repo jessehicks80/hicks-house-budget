@@ -1,4 +1,4 @@
-const CACHE_NAME = "hicks-budget-pwa-v43";
+const CACHE_NAME = "hicks-budget-pwa-v44";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -52,6 +52,7 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
+  if (url.protocol !== "http:" && url.protocol !== "https:") return;
 
   // Never intercept live Firestore / Google OAuth / reCAPTCHA / SimpleFIN Worker API streams
   if (
