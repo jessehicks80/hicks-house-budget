@@ -4157,10 +4157,17 @@ function openSyncModal(triggerEl = null) {
     await store.adapter.signInWithGoogle(true);
   });
 
-  root.querySelector("#btn-migrate-cloud")?.addEventListener("click", async () => {
-    await store.migrateLocalToCloud();
-    closeModal();
-    showToast("Household data reconciled with Firebase Firestore!");
+  root.querySelector("#btn-migrate-cloud")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await store.migrateLocalToCloud();
+      closeModal();
+      showToast("Household data reconciled with Firebase Firestore!");
+    } catch (err) {
+      btn.disabled = false;
+      showToast(`Cloud sync error: ${err?.message || err}`);
+    }
   });
 
   root.querySelector("#btn-google-signout")?.addEventListener("click", async () => {
