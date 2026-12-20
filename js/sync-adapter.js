@@ -149,13 +149,33 @@ export class HouseholdSyncAdapter {
 
       const auth = authMod.getAuth(app);
 
+      // One-time cleanup of any corrupted Firestore IndexedDB cache created by
+      // persistentMultipleTabManager (prevents FIRESTORE 13.4.0 INTERNAL ASSERTION FAILED).
+      try {
+        if (
+          typeof indexedDB !== "undefined" &&
+          typeof localStorage !== "undefined" &&
+          localStorage.getItem("hicks_cleared_fs_idb_v34") !== "1"
+        ) {
+          localStorage.setItem("hicks_cleared_fs_idb_v34", "1");
+          if (typeof indexedDB.databases === "function") {
+            const dbs = await indexedDB.databases();
+            for (const info of dbs) {
+              if (info?.name && info.name.startsWith("firestore/")) {
+                indexedDB.deleteDatabase(info.name);
+              }
+            }
+          }
+        }
+      } catch { /* ignore */ }
+
+      // Use memoryLocalCache — localStorage already provides instant offline boot & dirty-flag protection
+      // without Firestore 13.4.0 persistentMultipleTabManager state-assertion crashes.
       let db;
       try {
-        if (fsMod.initializeFirestore && fsMod.persistentLocalCache && fsMod.persistentMultipleTabManager) {
+        if (fsMod.initializeFirestore && fsMod.memoryLocalCache) {
           db = fsMod.initializeFirestore(app, {
-            localCache: fsMod.persistentLocalCache({
-              tabManager: fsMod.persistentMultipleTabManager()
-            })
+            localCache: fsMod.memoryLocalCache()
           });
         } else {
           db = fsMod.getFirestore(app);
