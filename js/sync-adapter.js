@@ -65,6 +65,9 @@ export class HouseholdSyncAdapter {
     this._latestCompletedWriteSeq = 0;
     this._initialCloudSyncDone = false;
     this._cloudReadyWaiters = [];
+    this._memoryState = null;
+    this._hasUnsyncedMemoryEdits = false;
+    this.originStorageInfo = null;
     this.fb = null;
     this._sdkPromise = null;
     this.authUnsubscribe = null;
@@ -98,17 +101,65 @@ export class HouseholdSyncAdapter {
     }
   }
 
-  loadLocalState() {
+  _scanLocalStorageUsage() {
+    try {
+      if (typeof localStorage === "undefined") return null;
+      let totalChars = 0;
+      let topKey = "";
+      let topChars = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k) || "";
+        const sz = k.length + v.length;
+        totalChars += sz;
+        if (sz > topChars) {
+          topChars = sz;
+          topKey = k;
+        }
+      }
+      return {
+        totalKb: Math.round((totalChars * 2) / 1024),
+        topKey,
+        topKb: Math.round((topChars * 2) / 1024),
+        keyCount: localStorage.length
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  _cloneLiveState(state) {
+    if (!state) return null;
+    return {
+      ...state,
+      profile: state.profile ? { ...state.profile } : {},
+      obligations: Array.isArray(state.obligations) ? [...state.obligations] : [],
+      billStatuses: state.billStatuses ? { ...state.billStatuses } : {},
+      transactions: Array.isArray(state.transactions) ? [...state.transactions] : []
+    };
+  }
+
+  loadLocalState(forceFromStorage = false) {
+    if (!forceFromStorage && this._memoryState) {
+      return this._cloneLiveState(this._memoryState);
+    }
     try {
       const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
       if (!raw) {
         const seed = createInitialHouseholdSeed();
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(seed));
-        return seed;
+        this._memoryState = seed;
+        try {
+          localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(seed));
+        } catch { /* ignore */ }
+        return this._cloneLiveState(seed);
       }
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      this._memoryState = parsed;
+      return this._cloneLiveState(parsed);
     } catch {
-      return createInitialHouseholdSeed();
+      const seed = createInitialHouseholdSeed();
+      this._memoryState = seed;
+      return this._cloneLiveState(seed);
     }
   }
 
@@ -152,22 +203,52 @@ export class HouseholdSyncAdapter {
   }
 
   saveLocalState(state, markDirty = true) {
-    try {
-      if (markDirty) localStorage.setItem(LOCAL_DIRTY_FLAG, "1");
-    } catch { /* ignore */ }
+    // ALWAYS update in-memory canonical state FIRST so onSnapshot merges NEVER revert
+    // to stale localStorage data if browser storage is full or disabled!
+    this._memoryState = state;
+    if (markDirty) {
+      this._hasUnsyncedMemoryEdits = true;
+      try { localStorage.setItem(LOCAL_DIRTY_FLAG, "1"); } catch { /* ignore */ }
+    }
     try {
       const serialized = JSON.stringify(state);
       this.localStorageBytes = serialized.length;
       localStorage.setItem(LOCAL_STORAGE_KEY, serialized);
       this.localStorageError = null;
+      this.originStorageInfo = this._scanLocalStorageUsage();
       if (this.channel) this.channel.postMessage({ type: "STATE_UPDATED" });
     } catch (err) {
-      this.localStorageError = `Local browser storage is full (${err?.name || "QuotaExceededError"}) — clear old backups or reduce PFP image size.`;
+      this.originStorageInfo = this._scanLocalStorageUsage();
+      // Fallback: try saving a compact local cache without large base64 avatar images
+      let compactSaved = false;
+      try {
+        const compactState = {
+          ...state,
+          profile: {
+            ...(state.profile || {}),
+            gamification: state.profile?.gamification
+              ? { ...state.profile.gamification, avatarByMember: { Jesse: null, Laurie: null } }
+              : undefined
+          }
+        };
+        const compactJson = JSON.stringify(compactState);
+        localStorage.setItem(LOCAL_STORAGE_KEY, compactJson);
+        this.localStorageBytes = compactJson.length;
+        compactSaved = true;
+      } catch { /* ignore */ }
+
+      const topNote = this.originStorageInfo?.topKey
+        ? ` (largest key: ${this.originStorageInfo.topKey} ~${this.originStorageInfo.topKb} KB; origin total ~${this.originStorageInfo.totalKb} KB)`
+        : "";
+      this.localStorageError = compactSaved
+        ? `Local cache tight — saved compact offline copy (cloud sync is unaffected)${topNote}.`
+        : `Local browser storage is full (${err?.name || "QuotaExceededError"})${topNote}. Live cloud sync still works in memory.`;
       console.warn("Local storage write warning:", err);
     }
   }
 
   hasUnsyncedLocalEdits() {
+    if (this._hasUnsyncedMemoryEdits) return true;
     try {
       return localStorage.getItem(LOCAL_DIRTY_FLAG) === "1";
     } catch {
@@ -175,20 +256,40 @@ export class HouseholdSyncAdapter {
     }
   }
 
+  clearDirtyFlag() {
+    this._hasUnsyncedMemoryEdits = false;
+    try { localStorage.removeItem(LOCAL_DIRTY_FLAG); } catch { /* ignore */ }
+  }
+
+  clearAppLocalCacheOnly() {
+    this._hasUnsyncedMemoryEdits = false;
+    this.localStorageError = null;
+    try {
+      localStorage.removeItem(LOCAL_STORAGE_KEY);
+      localStorage.removeItem(LOCAL_DIRTY_FLAG);
+    } catch { /* ignore */ }
+    this.originStorageInfo = this._scanLocalStorageUsage();
+    this._emitStatus();
+  }
+
   hasLocalDataToMigrate() {
-    return Boolean(localStorage.getItem(LOCAL_STORAGE_KEY));
+    if (this._memoryState) return true;
+    try {
+      return Boolean(localStorage.getItem(LOCAL_STORAGE_KEY));
+    } catch {
+      return false;
+    }
   }
 
   resetLocalToSeed() {
     const seed = createInitialHouseholdSeed();
     this.saveLocalState(seed, false);
-    localStorage.removeItem(LOCAL_DIRTY_FLAG);
+    this.clearDirtyFlag();
     return seed;
   }
 
   _emitStatus(extra = {}) {
     if (this.onStatusChange) {
-      const combinedWarning = this.pendingWriteWarning || this.localStorageError || null;
       this.onStatusChange({
         mode: this.mode,
         configured: isFirebaseConfigured(),
@@ -198,9 +299,10 @@ export class HouseholdSyncAdapter {
         authUser: this.authUser,
         unauthorizedEmail: this.unauthorizedEmail,
         lastError: this.lastError,
-        pendingWriteWarning: combinedWarning,
+        pendingWriteWarning: this.pendingWriteWarning,
         localStorageError: this.localStorageError,
         localStorageBytes: this.localStorageBytes,
+        originStorageInfo: this.originStorageInfo,
         lastCloudReadAt: this.lastCloudReadAt,
         lastCloudWriteAt: this.lastCloudWriteAt,
         lastCloudReadBalances: this.lastCloudReadBalances,
@@ -398,7 +500,7 @@ export class HouseholdSyncAdapter {
               localUpdatedAt,
               remoteUpdatedAt
             });
-            try { localStorage.removeItem(LOCAL_DIRTY_FLAG); } catch { /* ignore */ }
+            this.clearDirtyFlag();
             const merged = { ...localSnapshot, profile: { ...localSnapshot.profile, ...(remoteData.profile || {}) } };
             this.saveLocalState(merged, false);
             this.onRemoteStateChange(merged, "firestore_profile");
@@ -682,7 +784,7 @@ export class HouseholdSyncAdapter {
         this.pendingWriteWarning = null;
         this._latestCompletedWriteSeq = Math.max(this._latestCompletedWriteSeq, mySeq);
         if (this._latestCompletedWriteSeq >= this._writeSeq) {
-          localStorage.removeItem(LOCAL_DIRTY_FLAG);
+          this.clearDirtyFlag();
         }
         this._emitStatus();
       } catch (err) {
@@ -755,7 +857,7 @@ export class HouseholdSyncAdapter {
       } catch { /* ignore readback network hiccup */ }
     }
     this.pendingWriteWarning = null;
-    localStorage.removeItem(LOCAL_DIRTY_FLAG);
+    this.clearDirtyFlag();
     this._emitStatus();
     return true;
   }

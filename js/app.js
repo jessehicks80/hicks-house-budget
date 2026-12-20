@@ -4090,7 +4090,7 @@ function openSyncModal(triggerEl = null) {
         Firestore Path: <code class="mono-num">households/${escapeHtml(syncStatus.householdId || "hicks-household-greenfield")}</code>
       </div>
       <div style="margin-top:6px;font-size:0.78rem;color:var(--text-secondary)">
-        Build: <code>v36</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>
+        Build: <code>v37</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>${syncStatus.originStorageInfo ? ` • Origin: <code>${syncStatus.originStorageInfo.totalKb} KB (${syncStatus.originStorageInfo.keyCount} keys)</code>` : ""}
         ${syncStatus.lastCloudWriteAt ? ` • Last Saved: <code>${escapeHtml(syncStatus.lastCloudWriteAt.slice(11, 19))} UTC</code>` : ""}
         ${syncStatus.lastCloudReadAt ? ` • Last Verified Read: <code>${escapeHtml(syncStatus.lastCloudReadAt.slice(11, 19))} UTC</code>` : ""}
       </div>
@@ -4099,6 +4099,11 @@ function openSyncModal(triggerEl = null) {
           ? `<div style="margin-top:6px;font-size:0.78rem;color:var(--text-secondary)">
               Server Balances: <code class="mono-num">Chk ${usd(syncStatus.lastCloudReadBalances.checking)} • Sav ${usd(syncStatus.lastCloudReadBalances.savings)} • Grw ${usd(syncStatus.lastCloudReadBalances.growth)}</code>
             </div>`
+          : ""
+      }
+      ${
+        syncStatus.localStorageError
+          ? `<div style="margin-top:8px;font-size:0.78rem;color:var(--accent-warn)">${escapeHtml(syncStatus.localStorageError)}</div>`
           : ""
       }
       ${
@@ -4143,6 +4148,10 @@ function openSyncModal(triggerEl = null) {
           ${icon("upload", 15)} <span>Restore JSON Backup</span>
         </label>
       </div>
+
+      <button type="button" class="btn btn-sm tap-target" id="btn-clear-local-cache">
+        ${icon("refresh", 15)} <span>Clear Device Cache &amp; Reload from Cloud</span>
+      </button>
 
       <button type="button" class="btn btn-sm tap-target" id="btn-reset-demo">
         ${icon("refresh", 15)} <span>Reset Data to Baseline Hicks Seed</span>
@@ -4209,6 +4218,12 @@ function openSyncModal(triggerEl = null) {
     } catch (err) {
       showToast(`Restore error: ${err.message}`);
     }
+  });
+
+  root.querySelector("#btn-clear-local-cache")?.addEventListener("click", () => {
+    store.adapter.clearAppLocalCacheOnly();
+    showToast("Cleared local browser cache — reloading fresh from Firestore...");
+    setTimeout(() => window.location.reload(), 250);
   });
 
   // Protected Reset with explicit confirmation (UX-3 fix!)
