@@ -50,23 +50,26 @@ export const BUDGET_CATEGORIES = [
   "Insurance & Health",
   "Pets (Bubba, Lylee & Dash)",
   "Groceries & Household",
+  "Restaurants & Fast Food",
+  "Entertainment & Movie Nights",
   "2019 Nissan Rogue Fuel & Maint.",
-  "Dining Out & Movie Nights",
   "Subscriptions & Streaming",
+  "Shopping & Misc.",
+  "Home & Hardware",
   "Sinking Funds & Bulk Reserve",
-  "Credit Card Paydown",
-  "Home & Hardware"
+  "Credit Card Paydown"
 ];
 
 export const QUICK_ADD_MERCHANT_PRESETS = [
-  { label: "NineStar", merchant: "NineStar Connect", category: "Housing & Utilities", hint: "Electric ($333) / Fiber ($109.50)" },
+  { label: "NineStar", merchant: "NineStar Connect", category: "Housing & Utilities", hint: "Electric / Fiber Internet" },
   { label: "CenterPoint", merchant: "CenterPoint Energy", category: "Housing & Utilities", hint: "Natural Gas" },
   { label: "Chewy", merchant: "Chewy", category: "Pets (Bubba, Lylee & Dash)", defaultAmount: 50.91, hint: "Bubba Vitamins" },
-  { label: "Amazon", merchant: "Amazon", category: "Groceries & Household", hint: "Household / Bubba Wet Food ($45)" },
+  { label: "Amazon", merchant: "Amazon", category: "Shopping & Misc.", hint: "Retail / Bubba Wet Food ($45)" },
   { label: "Kroger/Meijer", merchant: "Kroger / Meijer", category: "Groceries & Household", hint: "Weekly Family Groceries" },
   { label: "Costco", merchant: "Costco Wholesale", category: "Groceries & Household", hint: "Bulk Pantry & Household" },
   { label: "Gas - Rogue", merchant: "Fuel — 2019 Nissan Rogue", category: "2019 Nissan Rogue Fuel & Maint.", hint: "2019 Nissan Rogue ONLY" },
-  { label: "AMC/Cinemark", merchant: "AMC / Cinemark Theatres", category: "Dining Out & Movie Nights", hint: "Family Movie Night" },
+  { label: "Restaurant", merchant: "Restaurant / Fast Food", category: "Restaurants & Fast Food", hint: "Dining Out & Takeout" },
+  { label: "AMC/Cinemark", merchant: "AMC / Cinemark Theatres", category: "Entertainment & Movie Nights", hint: "Family Movie Night" },
   { label: "Home Depot/Menards", merchant: "Home Depot / Menards", category: "Home & Hardware", hint: "Home Upkeep & Repairs" }
 ];
 
@@ -566,16 +569,16 @@ export function createInitialHouseholdSeed() {
       },
       {
         id: "cap-dining-movies",
-        name: "Dining Out & Movie Nights (AMC / Cinemark)",
+        name: "Restaurants & Fast Food",
         group: "caps",
         kind: "budget_cap",
-        category: "Dining Out & Movie Nights",
+        category: "Restaurants & Fast Food",
         amount: 180.00,
         sliderMin: 50,
         sliderMax: 600,
         sliderStep: 10,
         icon: "sparkles",
-        notes: "Family takeout & AMC / Cinemark movie nights",
+        notes: "Family restaurants, fast food, coffee & takeout",
         needsVerify: true
       },
       {

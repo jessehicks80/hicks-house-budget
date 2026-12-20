@@ -17,7 +17,7 @@ import {
   getBankAccountLabel
 } from "./seed-data.js";
 import { computeMonthlySummary, roundCents, shiftMonthKey, findMatchingObligationForTransaction } from "./scheduler.js";
-import { buildTransactionFingerprint, extractCardLast4 } from "./csv-importer.js";
+import { buildTransactionFingerprint, extractCardLast4, categorizeStatementDescription } from "./csv-importer.js";
 import { HouseholdSyncAdapter } from "./sync-adapter.js";
 import {
   normalizeGamificationState,
@@ -243,7 +243,48 @@ function upgradeHouseholdDataSchema(incoming) {
     didRestoreXp = true;
   }
 
-  return { state: incoming, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, didRestoreXp, removedDuplicateBillIds, updatedTransactions };
+  let didReworkCategories = false;
+  if (incoming.profile.settings.categorySchemaVersion !== 2) {
+    incoming.obligations = (incoming.obligations || []).map((ob) => {
+      if (ob.id === "cap-dining-movies" || ob.category === "Dining Out & Movie Nights") {
+        return {
+          ...ob,
+          name: ob.id === "cap-dining-movies" ? "Restaurants & Fast Food" : ob.name,
+          category: "Restaurants & Fast Food",
+          notes: ob.id === "cap-dining-movies" ? "Family restaurants, fast food, coffee & takeout" : ob.notes
+        };
+      }
+      return ob;
+    });
+
+    if (Array.isArray(incoming.transactions)) {
+      incoming.transactions = incoming.transactions.map((tx) => {
+        const desc = tx.description || tx.merchant || "";
+        const catRes = categorizeStatementDescription(desc, Math.abs(Number(tx.amount) || 0));
+        const shouldReclassify =
+          tx.category === "Dining Out & Movie Nights" ||
+          (tx.category === "Groceries & Household" && catRes.category !== "Groceries & Household") ||
+          (/\bNINE\s*STAR\b/i.test(desc) && tx.category !== "Housing & Utilities");
+
+        if (shouldReclassify && !catRes.isExcludedBusiness) {
+          const nextTx = {
+            ...tx,
+            category: tx.category === "Dining Out & Movie Nights" && !catRes.matchedRule
+              ? "Restaurants & Fast Food"
+              : catRes.category
+          };
+          updatedTransactions.push(nextTx);
+          return nextTx;
+        }
+        return tx;
+      });
+    }
+
+    incoming.profile.settings.categorySchemaVersion = 2;
+    didReworkCategories = true;
+  }
+
+  return { state: incoming, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, didRestoreXp, didReworkCategories, removedDuplicateBillIds, updatedTransactions };
 }
 
 export class HouseholdStore {
@@ -264,7 +305,7 @@ export class HouseholdStore {
 
     this.adapter = new HouseholdSyncAdapter(
       (incomingData, source = "local_boot") => {
-        const { state, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, didRestoreXp, removedDuplicateBillIds, updatedTransactions } =
+        const { state, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, didRestoreXp, didReworkCategories, removedDuplicateBillIds, updatedTransactions } =
           upgradeHouseholdDataSchema(incomingData);
         this.data = state;
 
@@ -284,8 +325,12 @@ export class HouseholdStore {
             this.data.transactions
               .filter((t) => String(t.id).startsWith("tx-seed-"))
               .forEach((item) => ops.push({ kind: "setTransaction", item }));
-          } else if (didUpgradeIncome || didCleanupCards || didRestoreXp) {
+          } else if (didUpgradeIncome || didCleanupCards || didRestoreXp || didReworkCategories) {
             needsProfile = true;
+          }
+          if (didReworkCategories) {
+            const cap = this.data.obligations.find((o) => o.id === "cap-dining-movies");
+            if (cap) ops.push({ kind: "setObligation", item: cap });
           }
           if (removedDuplicateBillIds?.length) {
             removedDuplicateBillIds.forEach((dupId) => ops.push({ kind: "deleteObligation", id: dupId }));

@@ -52,10 +52,12 @@ export function renderDashboardCharts(snapshot) {
       summary.spendByCategory["2019 Nissan Rogue Fuel & Maint."] || 0,
       summary.budgetCaps.find((c) => c.id === "cap-rogue-fuel")?.effectiveAmount || 0
     );
-    const diningMoviesVal = Math.max(
-      summary.spendByCategory["Dining Out & Movie Nights"] || 0,
+    const diningVal = Math.max(
+      (summary.spendByCategory["Restaurants & Fast Food"] || 0) + (summary.spendByCategory["Dining Out & Movie Nights"] || 0),
       summary.budgetCaps.find((c) => c.id === "cap-dining-movies")?.effectiveAmount || 0
     );
+    const entertainmentVal = summary.spendByCategory["Entertainment & Movie Nights"] || 0;
+    const shoppingVal = summary.spendByCategory["Shopping & Misc."] || 0;
     const subsAndSinkingVal =
       summary.fixedBills.filter((b) => b.group === "subscriptions").reduce((a, b) => a + b.effectiveAmount, 0) +
       summary.sinkingFunds
@@ -65,6 +67,8 @@ export function renderDashboardCharts(snapshot) {
         summary.spendByCategory["Home & Hardware"] || 0,
         summary.budgetCaps.find((c) => c.id === "cap-home-hardware")?.effectiveAmount || 0
       ) +
+      entertainmentVal +
+      shoppingVal +
       (summary.unlinkedFixedActuals || 0);
 
     const labels = [
@@ -72,9 +76,9 @@ export function renderDashboardCharts(snapshot) {
       "Groceries & House",
       "Insurance & Rogue",
       "Pets (Bubba & Cats)",
-      "Subs, Debt & Home",
+      "Subs, Shop & Home",
       "Rogue Fuel/Maint",
-      "Dining & Movies"
+      "Restaurants & Fast Food"
     ];
     const values = [
       housingSum,
@@ -83,7 +87,7 @@ export function renderDashboardCharts(snapshot) {
       petsSum,
       subsAndSinkingVal,
       rogueFuelVal,
-      diningMoviesVal
+      diningVal
     ].map((v) => roundCents(v));
 
     if (doughnutChart && doughnutChart.canvas === doughnutCanvas) {

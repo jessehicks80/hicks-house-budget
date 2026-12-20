@@ -616,7 +616,7 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
 
   for (const tx of monthTransactions) {
     const amt = roundCents(tx.amount || 0);
-    const cat = tx.category || "Groceries & Household";
+    const cat = tx.category || "Shopping & Misc.";
     spendByCategory[cat] = roundCents((spendByCategory[cat] || 0) + amt);
     totalTrackedSpend = roundCents(totalTrackedSpend + amt);
 

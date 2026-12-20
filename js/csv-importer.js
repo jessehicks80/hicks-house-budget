@@ -11,28 +11,53 @@ import { containsExcludedBusinessKeyword, normalizeCardLast4 } from "./seed-data
 import { roundCents, daysInMonth, findMatchingObligationForTransaction } from "./scheduler.js";
 
 const KEYWORD_RULES = [
-  { pattern: /\b(NEWREZ|RATE\s*MORTGAGE|GUARANTEED\s*RATE|SHELLPOINT)\b/i, category: "Housing & Utilities", cleanMerchant: "Rate Mortgage" },
-  { pattern: /\bNINESTAR\b.*\b(FIBER|INTERNET|BROADBAND)\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Fiber Internet" },
-  { pattern: /\bNINESTAR\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Electric" },
-  { pattern: /\b(CENTERPOINT|VECTREN)\b/i, category: "Housing & Utilities", cleanMerchant: "CenterPoint Energy" },
-  { pattern: /\b(WASTE\s*MGMT|WASTE\s*MANAGEMENT)\b/i, category: "Housing & Utilities", cleanMerchant: "Waste Management Trash" },
+  // Housing & Utilities (space-tolerant for bank truncations like "NINE STAR CONNECT")
+  { pattern: /\b(NEWREZ|RATE\s*MORTGAGE|GUARANTEED\s*RATE|SHELLPOINT|MTGE\s*PAYMT)\b/i, category: "Housing & Utilities", cleanMerchant: "Rate Mortgage" },
+  { pattern: /\bNINE\s*STAR\b.*\b(FIBER|INTERNET|BROADBAND)\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect Fiber Internet" },
+  { pattern: /\bNINE\s*STAR\b/i, category: "Housing & Utilities", cleanMerchant: "NineStar Connect" },
+  { pattern: /\b(CENTER\s*POINT|VECTREN)\b/i, category: "Housing & Utilities", cleanMerchant: "CenterPoint Energy" },
+  { pattern: /\b(WASTE\s*MGMT|WASTE\s*MGT|WASTE\s*MANAGEMENT|REPUBLIC\s*SERV)\b/i, category: "Housing & Utilities", cleanMerchant: "Waste Management Trash" },
+  { pattern: /\b(VERIZON|VZWRLSS|AT&T|T-?MOBILE|COMCAST|XFINITY|SPECTRUM|METRO\s*FIBER|METRONET)\b/i, category: "Housing & Utilities", cleanMerchant: null },
+
+  // Insurance & Health (incl. pharmacies & medical)
   { pattern: /\b(CONNER\s*INS|CONNER\s*AGENCY)\b/i, category: "Insurance & Health", cleanMerchant: "Conner Insurance (2019 Rogue)" },
+  { pattern: /\b(CVS|WALGREENS|RITE\s*AID|PHARMACY|HANCOCK\s*HEALTH|IU\s*HEALTH|URGENT\s*CARE|DENTAL|DENTIST|OPTOM|EYE\s*CARE|CLINIC|HOSPITAL|MED\s*CENTER|QUEST\s*DIAG|LABCORP)\b/i, category: "Insurance & Health", cleanMerchant: null },
+
+  // Pets (Bubba, Lylee & Dash)
   { pattern: /\bCHEWY\b/i, category: "Pets (Bubba, Lylee & Dash)", cleanMerchant: "Chewy" },
-  { pattern: /\b(PETSMART|PETCO|VET|ANIMAL\s*HOSP)\b/i, category: "Pets (Bubba, Lylee & Dash)", cleanMerchant: "Pet Care / Supply" },
+  { pattern: /\b(PETSMART|PETCO|PET\s*SUPPLIES|TRACTOR\s*SUPPLY\s*PET|VCA\s*ANIMAL|VET|VETERINAR|ANIMAL\s*HOSP|ANIMAL\s*CLINIC)\b/i, category: "Pets (Bubba, Lylee & Dash)", cleanMerchant: null },
+
+  // Subscriptions & Streaming
   { pattern: /\b(YOUTUBE\s*PREMIUM|GOOGLE\s*\*YOUTUBE)\b/i, category: "Subscriptions & Streaming", cleanMerchant: "YouTube Premium Family" },
   { pattern: /\b(AMAZON\s*PRIME|AMZN\s*PRIME|PRIME\s*VIDEO)\b/i, category: "Subscriptions & Streaming", cleanMerchant: "Amazon Prime" },
-  { pattern: /\bPANDORA\b/i, category: "Subscriptions & Streaming", cleanMerchant: "Pandora" },
-  { pattern: /\b(AMZN|AMAZON|AMAZON\.COM)\b/i, category: "Groceries & Household", cleanMerchant: "Amazon" },
+  { pattern: /\b(NETFLIX|HULU|DISNEY\s*PLUS|DISNEY\+|MAX\.COM|HBO\s*MAX|PEACOCK|PARAMOUNT\+|SPOTIFY|PANDORA|AUDIBLE|APPLE\.COM\/BILL|GOOGLE\s*\*?(ONE|STORAGE|PLAY)|OPENAI|CHATGPT|ANTHROPIC|MICROSOFT\s*\*?(365|OFFICE)|ADOBE|SIRIUSXM)\b/i, category: "Subscriptions & Streaming", cleanMerchant: null },
+
+  // 2019 Nissan Rogue Fuel & Maint. (before Groceries so "Kroger Fuel" / "Costco Gas" match here!)
   { pattern: /\bKROGER\s*FUEL\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: "Kroger Fuel (2019 Rogue)" },
   { pattern: /\bCOSTCO\s*GAS\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: "Costco Gas (2019 Rogue)" },
-  { pattern: /\b(KROGER|MEIJER|ALDI|WAL-?MART|WM\s*SUPERCENTER|TRADER\s*JOE)\b/i, category: "Groceries & Household", cleanMerchant: null },
+  { pattern: /\b(SPEEDWAY|SHELL|CASEY'?S|CIRCLE\s*K|GETGO|BP#|BP\s|MARATHON|SUNOCO|EXXON|MOBIL|LOVE'?S|FLYING\s*J|THORNTONS|RACETRAC|WAWA|QUIKTRIP|JIFFY\s*LUBE|VALVOLINE|TAKE\s*5\s*OIL|DISCOUNT\s*TIRE|BELLE\s*TIRE|FIRESTONE|AUTOZONE|O'?REILLY|ADVANCE\s*AUTO|NAPA\s*AUTO|CAR\s*WASH|CREW\s*CARWASH|INDIANA\s*BMV|PARKING)\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: null },
+
+  // Groceries & Household (ONLY real groceries & pantry/bulk stores)
+  { pattern: /\b(KROGER|MEIJER|ALDI|TRADER\s*JOE|FRESH\s*THYME|WHOLE\s*FOODS|NEEDLER'?S|MARKET\s*DISTRICT|SAM'?S\s*CLUB|DOLLAR\s*GENERAL|FAMILY\s*DOLLAR|DOLLAR\s*TREE)\b/i, category: "Groceries & Household", cleanMerchant: null },
   { pattern: /\bCOSTCO\b/i, category: "Groceries & Household", cleanMerchant: "Costco Wholesale" },
-  { pattern: /\b(AMC\s*THEAT|AMC\s*\d+|CINEMARK|FANDANGO)\b/i, category: "Dining Out & Movie Nights", cleanMerchant: "AMC / Cinemark Movie Night" },
-  { pattern: /\b(CHICK-FIL-A|CULVERS|PANERA|CHIPOTLE|PIZZA|DOORDASH|TEXAS\s*ROADHOUSE|OLIVE\s*GARDEN|STARBUCKS)\b/i, category: "Dining Out & Movie Nights", cleanMerchant: null },
-  { pattern: /\b(HOME\s*DEPOT|MENARDS|LOWE'?S|ACE\s*HARDWARE)\b/i, category: "Home & Hardware", cleanMerchant: null },
-  { pattern: /\b(SPEEDWAY|SHELL|CASEY'?S|CIRCLE\s*K|GETGO|BP#|MARATHON|JIFFY\s*LUBE|DISCOUNT\s*TIRE|AUTOZONE)\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: null },
+
+  // Entertainment & Movie Nights (dedicated!)
+  { pattern: /\b(AMC\s*THEAT|AMC\s*\d+|CINEMARK|FANDANGO|REGAL\s*CIN|MOVIE|THEATRE|THEATER|BOWLING|SKATELAND|TOP\s*GOLF|DAVE\s*&\s*BUSTER|TICKETMASTER|LIVE\s*NATION|STUBHUB|PLAYSTATION|XBOX|NINTENDO|STEAM\s*GAMES|STEAMPOWERED|ROBLOX|ARCADE|ZOO|MUSEUM|CONCERT)\b/i, category: "Entertainment & Movie Nights", cleanMerchant: null },
+
+  // Restaurants & Fast Food (dedicated!)
+  { pattern: /\b(MCDONALD'?S|MCDONALDS|CHICK-?FIL-?A|CULVER'?S|WENDY'?S|TACO\s*BELL|BURGER\s*KING|SUBWAY|JIMMY\s*JOHN|JERSEY\s*MIKE|FIREHOUSE\s*SUB|PANERA|CHIPOTLE|QDOBA|MOE'?S\s*SW|PIZZA|DOMINO'?S|PAPA\s*JOHN|LITTLE\s*CAESAR|MARCO'?S\s*PIZZA|PIZZA\s*HUT|JET'?S\s*PIZZA|DOORDASH|UBER\s*EATS|GRUBHUB|POSTMATES|STARBUCKS|DUNKIN|DUTCH\s*BROS|BIGGBY|SCOOTER'?S\s*COFFEE|COFFEE|TEXAS\s*ROADHOUSE|OUTBACK|LONGHORN|OLIVE\s*GARDEN|APPLEBEE'?S|CHILI'?S|CRACKER\s*BARREL|BOB\s*EVANS|RED\s*LOBSTER|RED\s*ROBIN|BUFFALO\s*WILD|BWW|WINGSTOP|DAIRY\s*QUEEN|SONIC\s*DRIVE|ARBY'?S|KFC|POPEYES|RAISING\s*CANE|ZAXBY'?S|PANDA\s*EXPRESS|STEAK\s*'?\s*N\s*SHAKE|WAFFLE\s*HOUSE|IHOP|DENNY'?S|FIVE\s*GUYS|SHAKE\s*SHACK|NOODLES\s*&\s*CO|MOD\s*PIZZA|PENN\s*STATION|WHITE\s*CASTLE|FREDDY'?S|HARDY'?S|HARDEE'?S|JACK\s*IN\s*THE\s*BOX|EL\s*RODEO|CHUY'?S|TAVERNS?|GRILL|BISTRO|DINER|CAFE|BAKERY|RESTAURANT|SUSHI|HIBACHI|THAI|RAMEN|TAQUERIA|BBQ|BARBEQUE|SMOKED|BREWERY|PUB|ICE\s*CREAM|HANDEL'?S|BRUSTER'?S)\b/i, category: "Restaurants & Fast Food", cleanMerchant: null },
+
+  // Home & Hardware
+  { pattern: /\b(HOME\s*DEPOT|MENARDS|LOWE'?S|ACE\s*HARDWARE|HARBOR\s*FREIGHT|TRACTOR\s*SUPPLY|SHERWIN[\s-]*WILLIAMS|FLOOR\s*&\s*DECOR)\b/i, category: "Home & Hardware", cleanMerchant: null },
+
+  // Sinking Funds & Bulk Reserve
   { pattern: /\b(VANSICKLE|LEONHARD)\b/i, category: "Sinking Funds & Bulk Reserve", cleanMerchant: "Vansickle-Leonhard Bulk Beef" },
-  { pattern: /\b(CAPITAL\s*ONE|BEST\s*BUY\s*PMT|BEST\s*BUY\s*CARD|BEST\s*BUY\s*AUTOPAY)\b/i, category: "Credit Card Paydown", cleanMerchant: null }
+
+  // Credit Card Paydown
+  { pattern: /\b(CAPITAL\s*ONE|BEST\s*BUY\s*PMT|BEST\s*BUY\s*CARD|BEST\s*BUY\s*AUTOPAY|DISCOVER\s*E?-?PAY|CHASE\s*CREDIT|CITI\s*CARD|SYNCHRONY)\b/i, category: "Credit Card Paydown", cleanMerchant: null },
+
+  // Shopping & Misc. (general retail, online marketplaces, big-box non-grocery)
+  { pattern: /\b(AMZN|AMAZON|AMAZON\.COM|TARGET|WAL-?MART|WM\s*SUPERCENTER|BEST\s*BUY|KOHL'?S|TJ\s*MAXX|TJMAXX|MARSHALLS|ROSS\s*STORES|OLD\s*NAVY|GAP\s*INC|BURLINGTON|HOBBY\s*LOBBY|MICHAELS|BATH\s*&\s*BODY|ULTA|SEPHORA|ETSY|EBAY|PAYPAL|VENMO|CASH\s*APP|ZELLE)\b/i, category: "Shopping & Misc.", cleanMerchant: null }
 ];
 
 export function normalizeMerchantToken(text) {
@@ -283,8 +308,8 @@ export function categorizeStatementDescription(description, amount = 0) {
     };
   }
 
-  // 2. NineStar disambiguation ($109.50 Fiber vs ~$333 Electric)
-  if (upper.includes("NINESTAR")) {
+  // 2. NineStar disambiguation (matches "NINESTAR" AND "NINE STAR" with spaces!)
+  if (/NINE\s*STAR/.test(upper)) {
     if (upper.includes("FIBER") || upper.includes("INTERNET") || (amount >= 95 && amount <= 130)) {
       return {
         category: "Housing & Utilities",
@@ -324,7 +349,7 @@ export function categorizeStatementDescription(description, amount = 0) {
   }
 
   return {
-    category: "Groceries & Household",
+    category: "Shopping & Misc.",
     cleanMerchant: prettifyMerchant(desc),
     isExcludedBusiness: false,
     matchedRule: null
