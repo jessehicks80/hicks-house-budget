@@ -247,7 +247,7 @@ function upgradeHouseholdDataSchema(incoming) {
   }
 
   let didReworkCategories = false;
-  if (incoming.profile.settings.categorySchemaVersion !== 3) {
+  if (incoming.profile.settings.categorySchemaVersion !== 4) {
     incoming.obligations = (incoming.obligations || []).map((ob) => {
       if (ob.id === "cap-dining-movies" || ob.category === "Dining Out & Movie Nights") {
         return {
@@ -283,7 +283,7 @@ function upgradeHouseholdDataSchema(incoming) {
       });
     }
 
-    incoming.profile.settings.categorySchemaVersion = 3;
+    incoming.profile.settings.categorySchemaVersion = 4;
     didReworkCategories = true;
   }
 

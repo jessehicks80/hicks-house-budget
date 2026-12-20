@@ -4193,7 +4193,7 @@ function openSyncModal(triggerEl = null) {
         Firestore Path: <code class="mono-num">households/${escapeHtml(syncStatus.householdId || "hicks-household-greenfield")}</code>
       </div>
       <div style="margin-top:6px;font-size:0.78rem;color:var(--text-secondary)">
-        Build: <code>v41</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>${syncStatus.originStorageInfo ? ` • Origin: <code>${syncStatus.originStorageInfo.totalKb} KB (${syncStatus.originStorageInfo.keyCount} keys)</code>` : ""}
+        Build: <code>v42</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>${syncStatus.originStorageInfo ? ` • Origin: <code>${syncStatus.originStorageInfo.totalKb} KB (${syncStatus.originStorageInfo.keyCount} keys)</code>` : ""}
         ${syncStatus.lastCloudWriteAt ? ` • Last Saved: <code>${escapeHtml(syncStatus.lastCloudWriteAt.slice(11, 19))} UTC</code>` : ""}
         ${syncStatus.lastCloudReadAt ? ` • Last Verified Read: <code>${escapeHtml(syncStatus.lastCloudReadAt.slice(11, 19))} UTC</code>` : ""}
       </div>
