@@ -1,4 +1,4 @@
-const CACHE_NAME = "hicks-budget-pwa-v31";
+const CACHE_NAME = "hicks-budget-pwa-v7";
 const APP_SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -7,13 +7,11 @@ const APP_SHELL_ASSETS = [
   "./css/themes.css",
   "./css/app.css",
   "./js/app.js",
-  "./js/rewards.js",
   "./js/seed-data.js",
   "./js/scheduler.js",
   "./js/store.js",
   "./js/sync-adapter.js",
   "./js/csv-importer.js",
-  "./js/simplefin-sync.js",
   "./js/charts.js",
   "./vendor/chart.umd.min.js",
   "./vendor/icons.js",
@@ -53,15 +51,12 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Never intercept live Firestore / Google OAuth / reCAPTCHA / SimpleFIN Worker API streams
+  // Never intercept live Firestore / Google OAuth API streams
   if (
     url.hostname.includes("googleapis.com") ||
     url.hostname.includes("firebaseio.com") ||
     url.hostname.includes("firebaseapp.com") ||
     url.hostname.includes("accounts.google.com") ||
-    url.hostname.includes("recaptcha.net") ||
-    url.hostname.endsWith(".workers.dev") ||
-    (url.hostname.includes("google.com") && url.pathname.includes("recaptcha")) ||
     url.pathname.includes("/__/auth/")
   ) {
     return;
@@ -86,12 +81,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-First for navigation, JS, and CSS so deploys apply immediately on first refresh
-  if (
-    request.mode === "navigate" ||
-    url.pathname.endsWith(".js") ||
-    url.pathname.endsWith(".css")
-  ) {
+  // Network-First for navigation & firebase-config.js (normalized key for ?action= & ?tab= shortcuts!)
+  if (request.mode === "navigate" || url.pathname.endsWith("firebase-config.js")) {
     const cacheKey = request.mode === "navigate" ? "./index.html" : request;
     event.respondWith(
       fetch(request)
@@ -106,18 +97,16 @@ self.addEventListener("fetch", (event) => {
           caches.match(cacheKey).then(
             (cached) =>
               cached ||
-              (request.mode === "navigate"
-                ? caches.match("./index.html").then(
-                    (shell) => shell || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } })
-                  )
-                : new Response("Offline asset unavailable", { status: 503 }))
+              caches.match("./index.html").then(
+                (shell) => shell || new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } })
+              )
           )
         )
     );
     return;
   }
 
-  // Stale-While-Revalidate for remaining local static assets (images/icons/sample CSV)
+  // Hardened Stale-While-Revalidate for local static assets (guaranteed Response even on offline miss)
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request)
