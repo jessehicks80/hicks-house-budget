@@ -105,13 +105,18 @@ test("2019 Nissan Rogue Auto Insurance reserves $99.33/mo and triggers $596.00 r
 
 test("Rate / Newrez Mortgage Amortization matches exact 6.675% APR statement math", () => {
   const seed = createInitialHouseholdSeed();
-  const proj = calculateMortgageProjection(seed.profile.mortgage, "2026-11-27");
+  const nov2Mortgage = { ...seed.profile.mortgage, principalBalance: 199649.55, escrowBalance: 2205.40 };
+  const proj = calculateMortgageProjection(nov2Mortgage, "2026-11-27");
 
   assert.equal(proj.balance, 199649.55);
   assert.equal(proj.escrowMonthly, 441.08);
   assert.equal(proj.escrowBalance, 2205.40);
   assert.equal(proj.nextMonthInterest, 1110.55);
   assert.equal(proj.nextMonthBasePrincipal, 176.69);
+
+  // Seed reflects pre-marked Dec 1, 2026 payment
+  assert.equal(seed.profile.mortgage.principalBalance, 199472.86);
+  assert.equal(seed.profile.mortgage.escrowBalance, 2646.48);
 
   const withExtra = calculateMortgageProjection({ ...seed.profile.mortgage, extraPrincipal: 150 }, "2026-11-27");
   assert.ok(withExtra.monthsSaved > 0);

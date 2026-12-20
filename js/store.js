@@ -70,6 +70,9 @@ function upgradeHouseholdDataSchema(incoming) {
   if (!Array.isArray(incoming.profile.pendingTransactions)) {
     incoming.profile.pendingTransactions = [];
   }
+  if (!Array.isArray(incoming.profile.merchantRules)) {
+    incoming.profile.merchantRules = [];
+  }
 
   // Upgrade legacy v1 unverified placeholder income ($4,100 / $2,700) to confirmed bi-weekly streams!
   const streams = incoming.profile.incomeStreams || [];
@@ -527,6 +530,9 @@ export class HouseholdStore {
         extraSync.runRateAmount = cleanAmt;
       }
     }
+    if (prev.id === "bill-cats-wet-food" && updates.amount !== undefined) {
+      extraSync.customAmountOverride = cleanAmt;
+    }
     if (prev.isPrimeToggleable && updates.annualAmount !== undefined) {
       extraSync.annualAmount = roundCents(updates.annualAmount);
     }
@@ -898,8 +904,9 @@ export class HouseholdStore {
   async setMemberAvatar(member, dataUrl = null) {
     const g = normalizeGamificationState(this.data.profile.gamification);
     const who = member === "Laurie" ? "Laurie" : "Jesse";
-    const safeUrl =
-      typeof dataUrl === "string" && dataUrl.startsWith("data:image/") ? dataUrl : null;
+    const isSafeRaster =
+      typeof dataUrl === "string" && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(dataUrl);
+    const safeUrl = isSafeRaster ? dataUrl : null;
     this.data.profile.gamification = {
       ...g,
       avatarByMember: {
@@ -907,10 +914,48 @@ export class HouseholdStore {
         [who]: safeUrl
       }
     };
+    this.data.profile.updatedAt = new Date().toISOString();
     await this.adapter.persistStateChange(this.data, {
       type: "profileField",
       field: "gamification",
       value: this.data.profile.gamification
+    });
+    this._notify();
+  }
+
+  // Quick-Win #2: Custom Merchant Rule Learning
+  async addMerchantRule({ pattern, category, cleanMerchant = null, cardLast4 = null }) {
+    const cleanPattern = String(pattern || "").trim().toUpperCase();
+    if (!cleanPattern || cleanPattern.length < 2 || !category) return null;
+    const existing = Array.isArray(this.data.profile.merchantRules) ? [...this.data.profile.merchantRules] : [];
+    const rule = {
+      id: `mrule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      pattern: cleanPattern,
+      category,
+      cleanMerchant: cleanMerchant ? String(cleanMerchant).trim() : null,
+      cardLast4: normalizeCardLast4(cardLast4) || null,
+      createdAt: new Date().toISOString()
+    };
+    const filtered = existing.filter((r) => String(r.pattern || "").toUpperCase() !== cleanPattern);
+    this.data.profile.merchantRules = [rule, ...filtered].slice(0, 150);
+    this.data.profile.updatedAt = new Date().toISOString();
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "merchantRules",
+      value: this.data.profile.merchantRules
+    });
+    this._notify();
+    return rule;
+  }
+
+  async deleteMerchantRule(ruleId) {
+    const existing = Array.isArray(this.data.profile.merchantRules) ? this.data.profile.merchantRules : [];
+    this.data.profile.merchantRules = existing.filter((r) => r.id !== ruleId);
+    this.data.profile.updatedAt = new Date().toISOString();
+    await this.adapter.persistStateChange(this.data, {
+      type: "profileField",
+      field: "merchantRules",
+      value: this.data.profile.merchantRules
     });
     this._notify();
   }
@@ -1413,7 +1458,7 @@ export class HouseholdStore {
         const updatedTx = {
           ...tx,
           date: nextDate,
-          fingerprint: buildTransactionFingerprint(nextDate, tx.amount, tx.merchant)
+          fingerprint: buildTransactionFingerprint(nextDate, tx.amount, tx.description || tx.merchant)
         };
         ops.push({ kind: "setTransaction", item: updatedTx });
         return updatedTx;

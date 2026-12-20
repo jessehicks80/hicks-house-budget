@@ -120,7 +120,7 @@ export function renderDashboardCharts(snapshot) {
     const fixedPlusSinkingSeries = [];
 
     months.forEach((mKey) => {
-      const mSum = computeMonthlySummary(data, mKey, todayIso);
+      const mSum = mKey === selectedMonth ? summary : computeMonthlySummary(data, mKey, todayIso);
       incomeSeries.push(mSum.monthlyIncome);
       fixedPlusSinkingSeries.push(roundCents(mSum.fixedBillsTotal + mSum.sinkingFundsTotal + mSum.renewalUncoveredCashDue));
       outflowSeries.push(

@@ -194,16 +194,17 @@ export function createInitialHouseholdSeed() {
         celebrationsEnabled: true,
         recentEvents: []
       },
+      merchantRules: [],
       mortgage: {
         lender: "Rate",
         paymentMethod: "Draft ACH",
         originalBalance: 205000.00,
-        principalBalance: 199649.55,
+        principalBalance: 199472.86,
         monthlyPayment: 1728.32,
         piPayment: 1287.24,
         interestRate: 6.675,
         escrowMonthly: 441.08,
-        escrowBalance: 2205.40,
+        escrowBalance: 2646.48,
         extraPrincipal: 0,
         lastStatementPayment: {
           dueDate: "2026-11-01",
@@ -441,7 +442,7 @@ export function createInitialHouseholdSeed() {
         cadence: "run_rate",
         autoPay: true,
         autoPayLabel: "Run-Rate",
-        matchKeywords: ["CAT FOOD", "LYLEE", "DASH"],
+        matchKeywords: ["CAT FOOD", "LYLEE & DASH", "DASH CAT"],
         icon: "paw",
         notes: "$25.00 per 24-pack (3oz cans) @ 1 can/day = $31.25/mo 30-day run-rate",
         needsVerify: false
@@ -516,7 +517,7 @@ export function createInitialHouseholdSeed() {
         dueDay: 25,
         isCashOutflowSinking: true,
         cadence: "monthly",
-        matchKeywords: ["CAPITAL ONE", "BEST BUY"],
+        matchKeywords: ["CAPITAL ONE", "BEST BUY PMT", "BEST BUY CARD", "BEST BUY AUTOPAY", "BEST BUY PYMT", "CITI BEST BUY"],
         icon: "wallet",
         notes: "Monthly paydown target for Capital One / Best Buy balances",
         needsVerify: true
@@ -532,7 +533,7 @@ export function createInitialHouseholdSeed() {
         renewalAmount: 420.00,
         sinkingSaved: 105.00,
         cadence: "sinking",
-        matchKeywords: ["VET", "HEARTWORM", "SIMPARICA", "NEXGARD"],
+        matchKeywords: ["VETERINARY", "VETERINARIAN", "ANIMAL HOSP", "ANIMAL CLINIC", "PET VET", "HEARTWORM", "SIMPARICA", "NEXGARD"],
         icon: "paw",
         notes: "Configurable annual vet visit & heartworm/flea buffer beyond $194.66/mo food baseline",
         needsVerify: true
@@ -639,6 +640,8 @@ export function createInitialHouseholdSeed() {
         paidAt: "2026-12-01",
         paidBy: "Jesse",
         transactionId: "tx-seed-mortgage-2026-12",
+        appliedPrincipalDelta: 176.69,
+        appliedEscrowDelta: 441.08,
         notes: "Confirmed paid 12/01/2026 — Draft ACH ($176.69 Prin / $1,110.55 Int / $441.08 Escrow)"
       },
       "2026-12_bill-ninestar-electric": {

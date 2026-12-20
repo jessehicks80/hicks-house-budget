@@ -29,23 +29,23 @@ const KEYWORD_RULES = [
 
   // Subscriptions & Streaming
   { pattern: /\b(YOUTUBE\s*PREMIUM|GOOGLE\s*\*YOUTUBE)\b/i, category: "Subscriptions & Streaming", cleanMerchant: "YouTube Premium Family" },
-  { pattern: /\b(AMAZON\s*PRIME|AMZN\s*PRIME|PRIME\s*VIDEO)\b/i, category: "Subscriptions & Streaming", cleanMerchant: "Amazon Prime" },
+  { pattern: /\b(AMAZON\s*PRIME|AMZN\s*PRIME|PRIME\s*VIDEO)\b|\b(AMZN|AMAZON)\b.*\bPRIME\b/i, category: "Subscriptions & Streaming", cleanMerchant: "Amazon Prime" },
   { pattern: /\b(NETFLIX|HULU|DISNEY\s*PLUS|DISNEY\+|MAX\.COM|HBO\s*MAX|PEACOCK|PARAMOUNT\+|SPOTIFY|PANDORA|AUDIBLE|APPLE\.COM\/BILL|GOOGLE\s*\*?(ONE|STORAGE|PLAY)|OPENAI|CHATGPT|ANTHROPIC|MICROSOFT\s*\*?(365|OFFICE)|ADOBE|SIRIUSXM)\b/i, category: "Subscriptions & Streaming", cleanMerchant: null },
 
-  // 2019 Nissan Rogue Fuel & Maint. (before Groceries so "Kroger Fuel" / "Costco Gas" match here!)
-  { pattern: /\bKROGER\s*FUEL\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: "Kroger Fuel (2019 Rogue)" },
-  { pattern: /\bCOSTCO\s*GAS\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: "Costco Gas (2019 Rogue)" },
-  { pattern: /\b(SPEEDWAY|SHELL|CASEY'?S|CIRCLE\s*K|GETGO|BP#|BP\s|MARATHON|SUNOCO|EXXON|MOBIL|LOVE'?S|FLYING\s*J|THORNTONS|RACETRAC|WAWA|QUIKTRIP|JIFFY\s*LUBE|VALVOLINE|TAKE\s*5\s*OIL|DISCOUNT\s*TIRE|BELLE\s*TIRE|FIRESTONE|AUTOZONE|O'?REILLY|ADVANCE\s*AUTO|NAPA\s*AUTO|CAR\s*WASH|CREW\s*CARWASH|INDIANA\s*BMV|PARKING)\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: null },
+  // 2019 Nissan Rogue Fuel & Maint. (before Groceries so "Kroger #0912 Fuel" / "Costco *Gas" match here!)
+  { pattern: /\bKROGER\b.*\bFUEL\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: "Kroger Fuel (2019 Rogue)" },
+  { pattern: /\bCOSTCO\b.*\bGAS\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: "Costco Gas (2019 Rogue)" },
+  { pattern: /\b(SPEEDWAY|SHELL|CASEY'?S|CIRCLE\s*K|GETGO|BP#|BP\s|MARATHON|SUNOCO|EXXON|MOBIL|LOVE'?S|FLYING\s*J|THORNTONS|RACETRAC|WAWA|QUIKTRIP|CHEVRON|TEXACO|PHILLIPS\s*66|CITGO|VALERO|JIFFY\s*LUBE|VALVOLINE|TAKE\s*5\s*OIL|DISCOUNT\s*TIRE|BELLE\s*TIRE|FIRESTONE|AUTOZONE|O'?REILLY|ADVANCE\s*AUTO|NAPA\s*AUTO|CAR\s*WASH|CREW\s*CARWASH|INDIANA\s*BMV|PARKING)\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: null },
 
   // Groceries & Household (ONLY real groceries & pantry/bulk stores)
   { pattern: /\b(KROGER|MEIJER|ALDI|TRADER\s*JOE|FRESH\s*THYME|WHOLE\s*FOODS|NEEDLER'?S|MARKET\s*DISTRICT|SAM'?S\s*CLUB|DOLLAR\s*GENERAL|FAMILY\s*DOLLAR|DOLLAR\s*TREE)\b/i, category: "Groceries & Household", cleanMerchant: null },
   { pattern: /\bCOSTCO\b/i, category: "Groceries & Household", cleanMerchant: "Costco Wholesale" },
 
-  // Entertainment & Movie Nights (dedicated!)
-  { pattern: /\b(AMC\s*THEAT(?:ER|RE)?S?|AMC\s*\d+|CINEMARK|FANDANGO|REGAL\s*CIN|MOVIE|THEATRE|THEATER|BOWLING|SKATELAND|TOP\s*GOLF|DAVE\s*&\s*BUSTER|TICKETMASTER|LIVE\s*NATION|STUBHUB|PLAYSTATION|XBOX|NINTENDO|STEAM\s*GAMES|STEAMPOWERED|ROBLOX|ARCADE|ZOO|MUSEUM|CONCERT)\b/i, category: "Entertainment & Movie Nights", cleanMerchant: null },
-
-  // Restaurants & Fast Food (dedicated!)
+  // Restaurants & Fast Food (checked before Entertainment so "THEATER DISTRICT GRILL" & "ZOO CAFE" match Dining!)
   { pattern: /\b(MCDONALD'?S|MCDONALDS|CHICK-?FIL-?A|CULVER'?S|WENDY'?S|TACO\s*BELL|BURGER\s*KING|SUBWAY|JIMMY\s*JOHN|JERSEY\s*MIKE|FIREHOUSE\s*SUB|PANERA|CHIPOTLE|QDOBA|MOE'?S\s*SW|PIZZA|DOMINO'?S|PAPA\s*JOHN|LITTLE\s*CAESAR|MARCO'?S\s*PIZZA|PIZZA\s*HUT|JET'?S\s*PIZZA|DOORDASH|UBER\s*EATS|GRUBHUB|POSTMATES|STARBUCKS|DUNKIN|DUTCH\s*BROS|BIGGBY|SCOOTER'?S\s*COFFEE|COFFEE|TEXAS\s*ROADHOUSE|OUTBACK|LONGHORN|OLIVE\s*GARDEN|APPLEBEE'?S|CHILI'?S|CRACKER\s*BARREL|BOB\s*EVANS|RED\s*LOBSTER|RED\s*ROBIN|BUFFALO\s*WILD|BWW|WINGSTOP|DAIRY\s*QUEEN|SONIC\s*DRIVE|ARBY'?S|KFC|POPEYES|RAISING\s*CANE|ZAXBY'?S|PANDA\s*EXPRESS|STEAK\s*'?\s*N\s*SHAKE|WAFFLE\s*HOUSE|IHOP|DENNY'?S|FIVE\s*GUYS|SHAKE\s*SHACK|NOODLES\s*&\s*CO|MOD\s*PIZZA|PENN\s*STATION|WHITE\s*CASTLE|FREDDY'?S|HARDY'?S|HARDEE'?S|JACK\s*IN\s*THE\s*BOX|EL\s*RODEO|CHUY'?S|TAVERNS?|GRILL|BISTRO|DINER|CAFE|BAKERY|RESTAURANT|SUSHI|HIBACHI|THAI|RAMEN|TAQUERIA|BBQ|BARBEQUE|SMOKED|BREWERY|PUB|ICE\s*CREAM|HANDEL'?S|BRUSTER'?S)\b/i, category: "Restaurants & Fast Food", cleanMerchant: null },
+
+  // Entertainment & Movie Nights (dedicated! Handles "AMC CASTLETON SQUARE 14" etc.)
+  { pattern: /\b(AMC\s+(?:[A-Z0-9\s]{0,24}?\d+|THEAT(?:ER|RE)?S?|DINE|CLASSIC|SHOWPLACE)|CINEMARK|FANDANGO|REGAL\s*CIN|MOVIE|THEATRE|THEATER|BOWLING|SKATELAND|TOP\s*GOLF|DAVE\s*&\s*BUSTER|TICKETMASTER|LIVE\s*NATION|STUBHUB|PLAYSTATION|XBOX|NINTENDO|STEAM\s*GAMES|STEAMPOWERED|ROBLOX|ARCADE|ZOO|MUSEUM|CONCERT)\b/i, category: "Entertainment & Movie Nights", cleanMerchant: null },
 
   // Home & Hardware
   { pattern: /\b(HOME\s*DEPOT|MENARDS|LOWE'?S|ACE\s*HARDWARE|HARBOR\s*FREIGHT|TRACTOR\s*SUPPLY|SHERWIN[\s-]*WILLIAMS|FLOOR\s*&\s*DECOR)\b/i, category: "Home & Hardware", cleanMerchant: null },
@@ -103,7 +103,8 @@ export function parseRfc4180Csv(csvText) {
         field += ch;
       }
     } else {
-      if (ch === '"' && field.length === 0) {
+      if (ch === '"' && field.trim().length === 0) {
+        field = "";
         inQuotes = true;
       } else if (ch === ",") {
         row.push(field.trim());
@@ -293,7 +294,7 @@ export function parseCurrencyAmount(rawVal) {
   return forceNegative ? -Math.abs(num) : num;
 }
 
-export function categorizeStatementDescription(description, amount = 0) {
+export function categorizeStatementDescription(description, amount = 0, merchantRules = []) {
   const desc = String(description || "").trim();
   const upper = desc.toUpperCase();
 
@@ -306,6 +307,23 @@ export function categorizeStatementDescription(description, amount = 0) {
       isExcludedBusiness: true,
       matchedRule: bizHit
     };
+  }
+
+  // 1b. User-learned Custom Merchant Rules (highest priority after business scope guard!)
+  if (Array.isArray(merchantRules) && merchantRules.length > 0) {
+    for (const rule of merchantRules) {
+      const kw = String(rule?.pattern || "").trim().toUpperCase();
+      if (!kw || !rule?.category) continue;
+      if (upper.includes(kw)) {
+        return {
+          category: rule.category,
+          cleanMerchant: rule.cleanMerchant || prettifyMerchant(desc),
+          isExcludedBusiness: false,
+          matchedRule: `USER_RULE:${kw}`,
+          cardLast4Override: rule.cardLast4 || null
+        };
+      }
+    }
   }
 
   // 2. NineStar disambiguation (matches "NINESTAR" AND "NINE STAR" with spaces!)
@@ -326,8 +344,8 @@ export function categorizeStatementDescription(description, amount = 0) {
     };
   }
 
-  // 3. Amazon subscribe & save Bubba wet food ($45 pack proximity)
-  if (/\b(AMZN|AMAZON)\b/i.test(upper) && (upper.includes("DOG") || upper.includes("PET") || upper.includes("BUBBA") || Math.abs(amount - 45) <= 2.5)) {
+  // 3. Amazon subscribe & save Bubba wet food (requires explicit pet keyword — no false price-only hijack!)
+  if (/\b(AMZN|AMAZON)\b/i.test(upper) && /\b(DOG|PET|BUBBA|WET\s*FOOD)\b/i.test(upper)) {
     return {
       category: "Pets (Bubba, Lylee & Dash)",
       cleanMerchant: "Amazon (Bubba Wet Food S&S)",
@@ -392,7 +410,7 @@ function classifyCreditRow(rawDescription) {
   if (/\b(TRANSFER\s*(FROM|TO)|ONLINE\s*XFER|SAVINGS\s*XFER|PAYMENT\s*-?\s*THANK\s*YOU|AUTOPAY\s*PYMT|CARDMEMBER\s*SERV)\b/i.test(desc)) {
     return "transfer";
   }
-  if (/\b(REFUND|RETURN|REVERSAL|REBATE|MERCHANDISE\s*CREDIT)\b/i.test(desc)) {
+  if (/\b(REFUND|RETURN|REVERSAL|REBATE|MERCHANDISE\s*CREDIT|CREDIT\s*ADJ|CR\s*ADJUSTMENT|CHARGEBACK|CASH\s*BACK|CASHBACK|PRICE\s*ADJ)\b/i.test(desc)) {
     return "refund";
   }
   return "payroll";
@@ -410,7 +428,7 @@ function prettifyMerchant(raw) {
  * Full pipeline: parses CSV string, maps columns, categorizes, flags business exclusions,
  * classifies payroll vs refunds vs transfers, and detects chronological closing balance.
  */
-export function analyzeCsvStatement(csvText, existingTransactions = [], columnOverrides = null, obligations = []) {
+export function analyzeCsvStatement(csvText, existingTransactions = [], columnOverrides = null, obligations = [], merchantRules = []) {
   const allRows = parseRfc4180Csv(csvText);
   if (allRows.length < 2) {
     return {
@@ -554,7 +572,7 @@ export function analyzeCsvStatement(csvText, existingTransactions = [], columnOv
       }
     }
 
-    const catInfo = categorizeStatementDescription(rawDescription, amount);
+    const catInfo = categorizeStatementDescription(rawDescription, amount, merchantRules);
     const matchedOb = !isDepositOrCredit && !catInfo.isExcludedBusiness
       ? findMatchingObligationForTransaction({ merchant: catInfo.cleanMerchant, description: rawDescription, amount }, obligations)
       : null;

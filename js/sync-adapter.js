@@ -63,6 +63,7 @@ export class HouseholdSyncAdapter {
     this._writeQueue = Promise.resolve();
     this._writeSeq = 0;
     this._latestCompletedWriteSeq = 0;
+    this._hasFailedWrite = false;
     this._initialCloudSyncDone = false;
     this._cloudReadyWaiters = [];
     this._memoryState = null;
@@ -84,10 +85,16 @@ export class HouseholdSyncAdapter {
     }
 
     if (typeof window !== "undefined") {
-      window.addEventListener("online", () => {
+      window.addEventListener("online", async () => {
         if (this.authUser && (this.mode === "offline_cached" || this.mode === "error")) {
           this.lastError = null;
           this.mode = "firebase";
+          if (this.hasUnsyncedLocalEdits()) {
+            try {
+              const localSnap = this.loadLocalState();
+              await this.migrateStateToFirebase(localSnap, false);
+            } catch { /* keep dirty flag for next retry */ }
+          }
           this._subscribeRealtime();
           this._emitStatus();
         }
@@ -621,12 +628,13 @@ export class HouseholdSyncAdapter {
         fsMod.collection(db, "households", hId, "obligations"),
         (qSnap) => {
           if (this.hasUnsyncedLocalEdits()) return;
-          if (!qSnap.empty) {
-            const live = this.loadLocalState();
-            live.obligations = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-            this.saveLocalState(live, false);
-            this.onRemoteStateChange({ ...live }, "firestore_obligations");
+          const live = this.loadLocalState();
+          if (qSnap.empty && (live.obligations || []).length > 0 && qSnap.metadata?.fromCache) {
+            return;
           }
+          live.obligations = qSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          this.saveLocalState(live, false);
+          this.onRemoteStateChange({ ...live }, "firestore_obligations");
         },
         onSnapErr
       )
@@ -783,11 +791,12 @@ export class HouseholdSyncAdapter {
 
         this.pendingWriteWarning = null;
         this._latestCompletedWriteSeq = Math.max(this._latestCompletedWriteSeq, mySeq);
-        if (this._latestCompletedWriteSeq >= this._writeSeq) {
+        if (!this._hasFailedWrite && this._latestCompletedWriteSeq >= this._writeSeq) {
           this.clearDirtyFlag();
         }
         this._emitStatus();
       } catch (err) {
+        this._hasFailedWrite = true;
         this.saveLocalState(nextState, true);
         const code = String(err?.code || err?.message || "sync-error");
         this.pendingWriteWarning = `Cloud save failed (${code.slice(0, 72)}) — saved locally on this device.`;
@@ -857,6 +866,7 @@ export class HouseholdSyncAdapter {
       } catch { /* ignore readback network hiccup */ }
     }
     this.pendingWriteWarning = null;
+    this._hasFailedWrite = false;
     this.clearDirtyFlag();
     this._emitStatus();
     return true;

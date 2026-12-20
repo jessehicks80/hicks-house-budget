@@ -15,26 +15,7 @@ import {
 } from "./csv-importer.js";
 import { roundCents, findMatchingObligationForTransaction } from "./scheduler.js";
 
-function epochSecondsToIsoDate(rawVal) {
-  if (rawVal === null || rawVal === undefined || rawVal === "" || rawVal === 0) {
-    return new Date().toISOString().slice(0, 10);
-  }
-  if (typeof rawVal === "string" && !/^\d+(\.\d+)?$/.test(rawVal.trim())) {
-    const parsedStr = normalizeDateToIso(rawVal);
-    if (parsedStr) return parsedStr;
-  }
-  let num = Number(rawVal);
-  if (!Number.isFinite(num) || num <= 0) {
-    return new Date().toISOString().slice(0, 10);
-  }
-  // Support millisecond timestamps if a bridge sends ms instead of seconds
-  if (num > 1e12) num = Math.floor(num / 1000);
-  const ms = num * 1000;
-  // If exact UTC midnight, the bridge encoded a calendar date in UTC
-  if (Math.floor(num) % 86400 === 0) {
-    return new Date(ms).toISOString().slice(0, 10);
-  }
-  // Otherwise format in household local timezone (Greenfield, IN = America/Indiana/Indianapolis)
+function formatIndianaIsoDate(ms) {
   try {
     return new Intl.DateTimeFormat("en-CA", {
       timeZone: "America/Indiana/Indianapolis",
@@ -45,6 +26,28 @@ function epochSecondsToIsoDate(rawVal) {
   } catch {
     return new Date(ms).toISOString().slice(0, 10);
   }
+}
+
+function epochSecondsToIsoDate(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === "" || rawVal === 0) {
+    return formatIndianaIsoDate(Date.now());
+  }
+  if (typeof rawVal === "string" && !/^\d+(\.\d+)?$/.test(rawVal.trim())) {
+    const parsedStr = normalizeDateToIso(rawVal);
+    if (parsedStr) return parsedStr;
+  }
+  let num = Number(rawVal);
+  if (!Number.isFinite(num) || num <= 0) {
+    return formatIndianaIsoDate(Date.now());
+  }
+  // Support millisecond timestamps if a bridge sends ms instead of seconds
+  if (num > 1e12) num = Math.floor(num / 1000);
+  const ms = num * 1000;
+  // If exact UTC midnight, the bridge encoded a calendar date in UTC
+  if (Math.floor(num) % 86400 === 0) {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  return formatIndianaIsoDate(ms);
 }
 
 export function matchSimplefinAccountId(sfAccount = {}) {
@@ -62,10 +65,14 @@ export function mapSimplefinPayloadToHousehold(
   sfPayload,
   existingTransactions = [],
   obligations = [],
-  accountIdOverrides = {}
+  accountIdOverrides = {},
+  merchantRules = []
 ) {
   const accountsRaw = Array.isArray(sfPayload?.accounts) ? sfPayload.accounts : [];
   const errors = Array.isArray(sfPayload?.errors) ? sfPayload.errors : [];
+  const multiShipmentBillIds = new Set(
+    (obligations || []).filter((o) => o.cadence === "run_rate" || o.isBubbaWetFood).map((o) => o.id)
+  );
 
   const existingFingerprints = new Set(
     (existingTransactions || []).map(
@@ -78,8 +85,8 @@ export function mapSimplefinPayloadToHousehold(
   });
   const existingBillMonthSet = new Set(
     (existingTransactions || [])
-      .filter((tx) => tx.linkedBillId && tx.date)
-      .map((tx) => `${String(tx.date).slice(0, 7)}|${tx.linkedBillId}`)
+      .filter((tx) => tx.linkedBillId && tx.date && !multiShipmentBillIds.has(tx.linkedBillId))
+      .map((tx) => `${String(tx.date).slice(0, 7)}|${tx.linkedBillId}|${Math.round(Math.abs(Number(tx.amount) || 0) * 100)}`)
   );
 
   const matchedAccounts = [];
@@ -102,6 +109,14 @@ export function mapSimplefinPayloadToHousehold(
     const pendingDelta = roundCents(
       pendingTxs.reduce((sum, t) => sum + (parseFloat(t.amount) || 0), 0)
     );
+    // Only subtract pending DEBITS (holds/outflows) when computing availableBalance —
+    // never inflate spendable checking cash with pending payroll/deposits!
+    const pendingDebitDelta = roundCents(
+      pendingTxs.reduce((sum, t) => {
+        const val = parseFloat(t.amount) || 0;
+        return val < 0 ? sum + val : sum;
+      }, 0)
+    );
     const rawAvail = acct["available-balance"];
     const hasExplicitAvail =
       rawAvail !== undefined &&
@@ -110,9 +125,9 @@ export function mapSimplefinPayloadToHousehold(
       Number.isFinite(parseFloat(rawAvail));
     let availableBalance = hasExplicitAvail
       ? roundCents(parseFloat(rawAvail))
-      : roundCents(ledgerBalance + pendingDelta);
-    if (hasExplicitAvail && Math.abs(availableBalance - ledgerBalance) < 0.01 && Math.abs(pendingDelta) >= 0.01) {
-      availableBalance = roundCents(ledgerBalance + pendingDelta);
+      : roundCents(ledgerBalance + pendingDebitDelta);
+    if (hasExplicitAvail && Math.abs(availableBalance - ledgerBalance) < 0.01 && Math.abs(pendingDebitDelta) >= 0.01) {
+      availableBalance = roundCents(ledgerBalance + pendingDebitDelta);
     }
     const balanceIsoDate = epochSecondsToIsoDate(acct["balance-date"]);
 
@@ -139,7 +154,7 @@ export function mapSimplefinPayloadToHousehold(
         const pRawAmt = parseFloat(t.amount);
         const pDesc = String(t.description || t.payee || "").trim();
         if (Number.isFinite(pRawAmt) && pRawAmt !== 0 && pDesc && !isInternalTransferDescription(pDesc) && !containsExcludedBusinessKeyword(pDesc)) {
-          const pCat = categorizeStatementDescription(pDesc, Math.abs(pRawAmt));
+          const pCat = categorizeStatementDescription(pDesc, Math.abs(pRawAmt), merchantRules);
           const pRawDate = t.transacted_at || t.posted;
           const pRawCard = extractCardLast4("", pDesc, t.memo || "");
           pendingTransactions.push({
@@ -181,8 +196,8 @@ export function mapSimplefinPayloadToHousehold(
         return;
       }
 
-      const catResult = categorizeStatementDescription(rawDesc, absAmt);
-      if (catResult.isDepositOrCredit || catResult.isExcludedBusiness) {
+      const catResult = categorizeStatementDescription(rawDesc, absAmt, merchantRules);
+      if (catResult.isExcludedBusiness) {
         excludedCount++;
         return;
       }
@@ -195,7 +210,10 @@ export function mapSimplefinPayloadToHousehold(
       const sfTxId = t.id ? `sf-${acct.id || "acct"}-${t.id}` : null;
       const fpRaw = buildTransactionFingerprint(isoDate, absAmt, rawDesc);
       const fpClean = buildTransactionFingerprint(isoDate, absAmt, catResult.cleanMerchant);
-      const billMonthKey = matchedOb ? `${isoDate.slice(0, 7)}|${matchedOb.id}` : null;
+      const billMonthKey =
+        matchedOb && !multiShipmentBillIds.has(matchedOb.id)
+          ? `${isoDate.slice(0, 7)}|${matchedOb.id}|${Math.round(absAmt * 100)}`
+          : null;
 
       const existingBySf = sfTxId ? existingSfTxById.get(sfTxId) : null;
       if (

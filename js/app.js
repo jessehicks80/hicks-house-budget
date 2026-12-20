@@ -89,7 +89,12 @@ function escapeHtml(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isSafeRasterAvatarUrl(url) {
+  return typeof url === "string" && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(url);
 }
 
 function showToast(message, actionLabel = null, onAction = null) {
@@ -100,7 +105,7 @@ function showToast(message, actionLabel = null, onAction = null) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-sm btn-primary";
-    btn.style.minHeight = "34px";
+    btn.style.minHeight = "44px";
     btn.textContent = actionLabel;
     btn.addEventListener("click", () => {
       el.classList.add("hidden");
@@ -122,10 +127,13 @@ function applyTheme(themeId) {
   if (meta) meta.setAttribute("content", found.metaColor);
   const lbl = document.getElementById("theme-cycler-label");
   if (lbl) lbl.textContent = found.label;
+  document.getElementById("btn-theme-cycler")?.setAttribute("aria-label", `Theme: ${found.label}. Click to cycle.`);
   try {
     localStorage.setItem("hicks_active_theme", found.id);
   } catch { /* ignore */ }
-  renderDashboardCharts(store.getSnapshot());
+  if (store.activeTab === "dashboard" && uiViewMode !== "simple" && document.getElementById("category-doughnut-chart")) {
+    renderDashboardCharts(store.getSnapshot());
+  }
 }
 
 function getAvailableThemes() {
@@ -167,8 +175,8 @@ function renderMemberAvatar(member, gamification, size = 20) {
   const g = normalizeGamificationState(gamification);
   const who = member === "Laurie" ? "Laurie" : "Jesse";
   const customUrl = g.avatarByMember?.[who];
-  if (customUrl && customUrl.startsWith("data:image/")) {
-    return `<img src="${customUrl}" alt="${escapeHtml(who)}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;vertical-align:middle;border:1px solid var(--border-strong);flex-shrink:0" />`;
+  if (isSafeRasterAvatarUrl(customUrl)) {
+    return `<img src="${escapeHtml(customUrl)}" alt="${escapeHtml(who)}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;vertical-align:middle;border:1px solid var(--border-strong);flex-shrink:0" />`;
   }
   const badgeId = g.selectedBadgeByMember?.[who] || (who === "Laurie" ? "spark" : "sloth");
   const badge = AVATAR_BADGES.find((b) => b.id === badgeId) || AVATAR_BADGES[0];
@@ -332,8 +340,8 @@ function renderApp(snapshot) {
     const g = normalizeGamificationState(data.profile?.gamification);
     const member = store.getDefaultMember();
     const customUrl = g.avatarByMember?.[member];
-    if (customUrl && customUrl.startsWith("data:image/")) {
-      brandCrestEl.innerHTML = `<img src="${customUrl}" alt="${escapeHtml(member)}" style="width:100%;height:100%;object-fit:cover;display:block" />`;
+    if (isSafeRasterAvatarUrl(customUrl)) {
+      brandCrestEl.innerHTML = `<img src="${escapeHtml(customUrl)}" alt="${escapeHtml(member)}" style="width:100%;height:100%;object-fit:cover;display:block" />`;
     } else {
       brandCrestEl.innerHTML = icon("home", 22);
     }
@@ -366,7 +374,10 @@ function renderApp(snapshot) {
     syncLabelEl.textContent = "Local-First";
   }
 
-  // Surface Unauthorized Household Account banner if non-allowlisted Gmail attempted sign-in
+  const syncBtn = document.getElementById("btn-sync-status");
+  if (syncBtn && syncLabelEl) {
+    syncBtn.setAttribute("aria-label", `Sync Status: ${syncLabelEl.textContent}`);
+  }
   let unauthBanner = document.getElementById("unauthorized-account-banner");
   if (syncStatus.mode === "unauthorized") {
     if (!unauthBanner) {
@@ -536,7 +547,7 @@ function renderAccountBalancesStrip(summary, data) {
       const acctId = inp.getAttribute("data-strip-csv") || "acct-checking";
       const csvText = await file.text();
       const snap = store.getSnapshot();
-      const parsed = analyzeCsvStatement(csvText, snap.data.transactions, null, snap.data.obligations);
+      const parsed = analyzeCsvStatement(csvText, snap.data.transactions, null, snap.data.obligations, snap.data.profile?.merchantRules || []);
       parsed.rawText = csvText;
       parsed.fileName = file.name;
       parsed.targetAccountId = acctId;
@@ -751,6 +762,24 @@ function renderSimpleDashboardView(snapshot) {
 
   const safeColor = summary.projectedCheckingEom >= 0 ? "var(--accent-ok)" : "var(--accent-alert)";
 
+  const s2s = summary.safeToSpend || {
+    dailyAllowance: 0,
+    daysLeftInMonth: 1,
+    untilPaydayAllowance: 0,
+    daysUntilNextPayday: 1,
+    nextPaydayDate: null
+  };
+  const simplePriceAlertsHtml =
+    (summary.billPriceAlerts || []).length > 0
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+          ${summary.billPriceAlerts
+            .map(
+              (a) => `<span class="pill pill-warn mono-num">⚠ ${escapeHtml(a.billName)}: +${usd(a.delta)} vs ${a.monthsCompared}-mo avg</span>`
+            )
+            .join("")}
+        </div>`
+      : "";
+
   container.innerHTML = `
     <div class="card" style="margin-bottom:16px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px">
@@ -765,6 +794,11 @@ function renderSimpleDashboardView(snapshot) {
             • Estimated Checking left after bills:
             <strong class="mono-num" style="color:${safeColor}">${usd(summary.projectedCheckingEom)}</strong>
           </p>
+          <p style="margin:6px 0 0;font-size:0.86rem;color:var(--text-secondary)">
+            Safe to spend: <strong class="mono-num" style="color:${safeColor}">${usd(s2s.dailyAllowance)}/day</strong> (${s2s.daysLeftInMonth}d left in mo)
+            • <strong class="mono-num" style="color:var(--text-primary)">${usd(s2s.untilPaydayAllowance)}/day</strong> until next payday (${s2s.daysUntilNextPayday}d${s2s.nextPaydayDate ? `, ${escapeHtml(s2s.nextPaydayDate.slice(5))}` : ""})
+          </p>
+          ${simplePriceAlertsHtml}
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <button type="button" class="btn btn-primary tap-target" id="simple-btn-quick-add" style="min-height:48px;padding:0 18px;font-size:0.95rem">
@@ -996,7 +1030,54 @@ function renderDashboardView(snapshot) {
   const roguePct = Math.min(100, Math.round((rogueSaved / rogueGoal) * 100));
   const roguePaidThroughStr = formatUsDate(rogueSink?.paidThrough || "2027-02-01");
 
+  const s2s = summary.safeToSpend || {
+    totalBuffer: summary.projectedCheckingEom,
+    dailyAllowance: 0,
+    daysLeftInMonth: 1,
+    daysUntilNextPayday: 1,
+    untilPaydayAllowance: 0,
+    nextPaydayDate: null,
+    nextPaydayMember: null
+  };
+  const priceAlertsHtml =
+    (summary.billPriceAlerts || []).length > 0
+      ? `
+    <div class="card" style="margin-bottom:16px;border-color:color-mix(in srgb, var(--accent-warn) 55%, var(--border-subtle))">
+      <div style="display:flex;align-items:center;gap:8px;font-weight:700;color:var(--accent-warn);margin-bottom:8px">
+        ${icon("alert", 17)} <span>Bill Price-Hike Alerts (${summary.billPriceAlerts.length})</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        ${summary.billPriceAlerts
+          .map(
+            (a) => `<span class="pill pill-warn mono-num">${escapeHtml(a.billName)}: ${usd(a.currentAmt)} (+${usd(a.delta)} vs ${a.monthsCompared}-mo avg ${usd(a.avgAmt)})</span>`
+          )
+          .join("")}
+      </div>
+    </div>`
+      : "";
+
+  const safeToSpendBannerHtml = `
+    <div class="card" style="margin-bottom:16px;border-color:color-mix(in srgb, var(--accent-ok) 35%, var(--border-subtle))">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-size:0.75rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-secondary);font-weight:700">Safe-to-Spend Allowance</div>
+          <div class="mono-num" style="font-size:1.35rem;font-weight:800;color:${s2s.totalBuffer >= 0 ? "var(--accent-ok)" : "var(--accent-alert)"}">
+            ${usd(s2s.dailyAllowance)}<span style="font-size:0.84rem;font-weight:600;color:var(--text-secondary)"> / day (${s2s.daysLeftInMonth}d left in mo)</span>
+          </div>
+          ${s2s.isCrossMonthProjection ? `<div style="font-size:0.72rem;color:var(--accent-warn);margin-top:2px">Viewing future month relative to Checking snapshot date (${escapeHtml(summary.checkingUpdatedDate)})</div>` : ""}
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:0.75rem;color:var(--text-secondary)">Until Next Payday${s2s.nextPaydayDate ? ` (${escapeHtml(s2s.nextPaydayDate.slice(5))} • ${escapeHtml(s2s.nextPaydayMember || "")})` : ""}</div>
+          <div class="mono-num" style="font-size:1.1rem;font-weight:800;color:var(--text-primary)">
+            ${usd(s2s.untilPaydayAllowance)} / day <span style="font-size:0.78rem;font-weight:600;color:var(--text-secondary)">(${s2s.daysUntilNextPayday}d)</span>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
   container.innerHTML = `
+    ${safeToSpendBannerHtml}
+    ${priceAlertsHtml}
     <div class="dashboard-grid-2">
       <div class="card">
         <div class="card-header">
@@ -1993,8 +2074,14 @@ function renderTransactionsView(snapshot) {
     renderTransactionsView(store.getSnapshot());
   });
   container.querySelector("#input-ledger-search")?.addEventListener("input", (e) => {
+    const pos = e.target.selectionStart ?? e.target.value.length;
     ledgerSearchQuery = e.target.value;
     renderTransactionsView(store.getSnapshot());
+    const nextInput = container.querySelector("#input-ledger-search");
+    if (nextInput) {
+      nextInput.focus();
+      try { nextInput.setSelectionRange(pos, pos); } catch { /* ignore */ }
+    }
   });
   container.querySelector("#filter-ledger-member")?.addEventListener("change", (e) => {
     ledgerMemberFilter = e.target.value;
@@ -2929,6 +3016,11 @@ function openEditTransactionModal(txId, triggerEl = null) {
       </div>
     </div>
 
+    <label style="display:flex;align-items:center;gap:8px;font-size:0.82rem;color:var(--text-secondary);margin:8px 0 12px;cursor:pointer">
+      <input type="checkbox" id="etx-save-rule" style="width:18px;height:18px;accent-color:var(--accent-primary)" />
+      <span>Always apply this category &amp; card rule to future <strong>${escapeHtml((tx.merchant || "").slice(0, 28))}</strong> transactions</span>
+    </label>
+
     <button type="button" class="btn btn-primary tap-target" id="etx-save" style="width:100%">
       ${icon("check", 18)} <span>Save Transaction Changes</span>
     </button>
@@ -2943,6 +3035,7 @@ function openEditTransactionModal(txId, triggerEl = null) {
       showToast("Please enter a valid positive amount");
       return;
     }
+    const saveRule = Boolean(root.querySelector("#etx-save-rule")?.checked);
     const updated = await store.updateTransaction(txId, {
       merchant: root.querySelector("#etx-merchant").value,
       amount: val,
@@ -2953,6 +3046,14 @@ function openEditTransactionModal(txId, triggerEl = null) {
       cardLast4: root.querySelector("#etx-card").value,
       notes: root.querySelector("#etx-notes").value
     });
+    if (saveRule) {
+      await store.addMerchantRule({
+        pattern: root.querySelector("#etx-merchant").value.trim() || tx.merchant || tx.description,
+        category: root.querySelector("#etx-category").value,
+        cleanMerchant: root.querySelector("#etx-merchant").value.trim(),
+        cardLast4: root.querySelector("#etx-card").value
+      });
+    }
     closeModal();
     if (updated?._awardedXp > 0) {
       launchCelebrationConfetti();
@@ -3667,7 +3768,8 @@ function openSimplefinModal(triggerEl = null) {
       sfRawPayload,
       latestSnap.data.transactions,
       latestSnap.data.obligations,
-      accountIdOverrides
+      accountIdOverrides,
+      latestSnap.data.profile?.merchantRules || []
     );
 
     const errBanner = sfMapped.errors.length
@@ -3764,6 +3866,7 @@ function openSimplefinModal(triggerEl = null) {
         <span class="pill pill-ok">${sfMapped.parsedTransactions.length} New Expense Tx</span>
         <span class="pill pill-warn">${(sfMapped.pendingTransactions || []).length} Pending Holds</span>
         <span class="pill pill-warn">${sfMapped.duplicateCount} Duplicates Skipped</span>
+        ${(sfMapped.dateUpdates || []).length > 0 ? `<span class="pill pill-ok">${sfMapped.dateUpdates.length} Date Fixes</span>` : ""}
         <span class="pill pill-neutral">${sfMapped.excludedCount} Transfers/Credits/Business Excluded</span>
       </div>
       ${pendingPreviewHtml}
@@ -4090,7 +4193,7 @@ function openSyncModal(triggerEl = null) {
         Firestore Path: <code class="mono-num">households/${escapeHtml(syncStatus.householdId || "hicks-household-greenfield")}</code>
       </div>
       <div style="margin-top:6px;font-size:0.78rem;color:var(--text-secondary)">
-        Build: <code>v39</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>${syncStatus.originStorageInfo ? ` • Origin: <code>${syncStatus.originStorageInfo.totalKb} KB (${syncStatus.originStorageInfo.keyCount} keys)</code>` : ""}
+        Build: <code>v40</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>${syncStatus.originStorageInfo ? ` • Origin: <code>${syncStatus.originStorageInfo.totalKb} KB (${syncStatus.originStorageInfo.keyCount} keys)</code>` : ""}
         ${syncStatus.lastCloudWriteAt ? ` • Last Saved: <code>${escapeHtml(syncStatus.lastCloudWriteAt.slice(11, 19))} UTC</code>` : ""}
         ${syncStatus.lastCloudReadAt ? ` • Last Verified Read: <code>${escapeHtml(syncStatus.lastCloudReadAt.slice(11, 19))} UTC</code>` : ""}
       </div>
@@ -4433,7 +4536,7 @@ async function bootstrap() {
         );
       }, 650);
     }
-  });
+  }).catch(() => {});
 
   const params = new URLSearchParams(window.location.search);
   if (params.get("tab") && ["dashboard", "bills", "transactions", "importer"].includes(params.get("tab"))) {

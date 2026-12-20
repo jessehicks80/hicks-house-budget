@@ -26,8 +26,10 @@ export function formatMonthKey(year, month1Based) {
 
 export function shiftMonthKey(monthKey, deltaMonths) {
   const { year, month } = parseMonthKey(monthKey);
-  const d = new Date(year, month - 1 + deltaMonths, 1);
-  return formatMonthKey(d.getFullYear(), d.getMonth() + 1);
+  const total = year * 12 + (month - 1) + Number(deltaMonths || 0);
+  const nextYear = Math.floor(total / 12);
+  const nextMonth = (total % 12) + 1;
+  return formatMonthKey(nextYear, nextMonth);
 }
 
 export function formatMonthLabel(monthKey) {
@@ -45,7 +47,7 @@ export function formatShortMonthLabel(monthKey) {
 /**
  * Computes exact deposit dates & cash landing in `monthKey` (`YYYY-MM`) for an income stream.
  * Supports exact `anchorDate` stepping for `weekly` (7d) and `biweekly` (14d) streams
- * so 2-paycheck months ($6,016) and 3-paycheck bonus months ($9,024 in Mar & Sep 2027) are exact!
+ * so 2-paycheck months ($6,016) and bonus paycheck months (Mar 2027 $9,024, Aug 2027 $6,774, Sep 2027 $8,266) are exact!
  */
 export function computeStreamPaydaysForMonth(stream, monthKey) {
   const amt = roundCents(stream?.amount || 0);
@@ -494,9 +496,16 @@ export function findMatchingObligationForTransaction(tx, obligations = []) {
     const kws = ob.matchKeywords || [];
     if (
       kws.some((kw) => {
-        const kwUp = String(kw || "").toUpperCase();
+        const kwUp = String(kw || "").trim().toUpperCase();
+        if (!kwUp) return false;
+        // Guard against bare short tokens colliding with unrelated merchants (e.g. "DASH" vs "DOORDASH", "VET" vs "VELVET")
+        if (kwUp === "DASH" && haystack.includes("DOORDASH")) return false;
+        if (kwUp.length <= 5 && /^[A-Z]+$/.test(kwUp)) {
+          const wb = new RegExp(`\\b${kwUp}\\b`);
+          return wb.test(haystack);
+        }
         const kwCompact = kwUp.replace(/[^A-Z0-9]/g, "");
-        return haystack.includes(kwUp) || (kwCompact.length >= 4 && haystackCompact.includes(kwCompact));
+        return haystack.includes(kwUp) || (kwCompact.length >= 5 && haystackCompact.includes(kwCompact));
       })
     ) {
       const target = Number(ob.perShipmentAmount || ob.renewalAmount || ob.amount || 0);
@@ -540,12 +549,21 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     .filter((tx) => String(tx.date || "").startsWith(monthKey))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
-  // Auto-reconcile CSV/Quick-Add transactions that clearly paid a fixed bill in `monthKey`
+  // Auto-reconcile CSV/Quick-Add transactions that clearly paid a fixed bill in `monthKey` (single pass!)
+  const txMatchedObByTx = new Map();
   const txMatchedBillMap = new Map();
+  const txMatchedSumByBill = new Map();
   monthTransactions.forEach((tx) => {
     const matched = findMatchingObligationForTransaction(tx, obligations);
-    if (matched && !txMatchedBillMap.has(matched.id)) {
-      txMatchedBillMap.set(matched.id, tx);
+    if (matched) {
+      txMatchedObByTx.set(tx, matched);
+      if (!txMatchedBillMap.has(matched.id)) {
+        txMatchedBillMap.set(matched.id, tx);
+      }
+      txMatchedSumByBill.set(
+        matched.id,
+        roundCents((txMatchedSumByBill.get(matched.id) || 0) + roundCents(tx.amount || 0))
+      );
     }
   });
 
@@ -594,11 +612,11 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     sinkingFunds.reduce((sum, s) => sum + (!s.isPaid ? s.uncoveredRenewalCash : 0), 0)
   );
   const unpaidCashSinkingOutflows = roundCents(
-    sinkingFunds.reduce(
-      (sum, s) =>
-        sum + (!s.isPaid && !txMatchedBillMap.has(s.id) && s.isCashOutflowSinking ? s.effectiveAmount : 0),
-      0
-    )
+    sinkingFunds.reduce((sum, s) => {
+      if (s.isPaid || !s.isCashOutflowSinking) return sum;
+      const matchedSum = txMatchedSumByBill.get(s.id) || 0;
+      return sum + Math.max(0, roundCents(s.effectiveAmount - matchedSum));
+    }, 0)
   );
 
   const variableBudgetCapTotal = roundCents(
@@ -638,7 +656,7 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     prevCard.count += 1;
     spendByCardMap.set(cardKey, prevCard);
 
-    const matchedOb = findMatchingObligationForTransaction(tx, obligations);
+    const matchedOb = txMatchedObByTx.get(tx) || null;
     if (capCategories.has(cat) && !matchedOb) {
       variableActualTotal = roundCents(variableActualTotal + amt);
     } else if (!matchedOb) {
@@ -681,28 +699,118 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
       .reduce((s, p) => s + p.amount, 0)
   );
 
-  // Unlinked Quick-Add receipts dated AFTER `checkingUpdatedDate` on Checking (Main) that haven't settled in the snapshot yet
+  // Unlinked Quick-Add receipts dated AFTER `checkingUpdatedDate` on Checking (Main)
+  // AND any fixed-bill payments dated AFTER `checkingUpdatedDate` (not yet reflected in Checking snapshot!)
   const postSnapshotUnlinkedSpend = roundCents(
     monthTransactions
       .filter(
         (tx) =>
           tx.date > checkingUpdatedDate &&
           normalizeAccountId(tx.accountId) === "acct-checking" &&
-          !findMatchingObligationForTransaction(tx, obligations)
+          !txMatchedObByTx.has(tx)
       )
       .reduce((s, tx) => s + roundCents(tx.amount || 0), 0)
   );
+  const postSnapshotPaidBillOutflows = roundCents(
+    fixedBills.reduce((sum, b) => {
+      if (b.isPaid && b.paidAt && b.paidAt > checkingUpdatedDate) {
+        return sum + roundCents(b.paidAmount ?? b.effectiveAmount);
+      }
+      if (!b.isPaid && b.isReconciledByTx && b.reconciledDate && b.reconciledDate > checkingUpdatedDate) {
+        const tx = txMatchedBillMap.get(b.id);
+        if (!tx || normalizeAccountId(tx.accountId) === "acct-checking") {
+          return sum + roundCents(b.reconciledAmount ?? b.effectiveAmount);
+        }
+      }
+      return sum;
+    }, 0)
+  );
 
-  // Spendable Checking EOM = Checking Snapshot + Remaining Month Paychecks - Unpaid Fixed Bills - Unpaid CC Paydown - Uncovered Policy Renewals - Post-Snapshot Receipts
+  // Spendable Checking EOM = Checking Snapshot + Remaining Month Paychecks - Unpaid Fixed Bills - Post-Snapshot Paid Bills - Unpaid CC Paydown - Uncovered Policy Renewals - Post-Snapshot Receipts
+  const checkingMonthKey = checkingUpdatedDate.slice(0, 7);
+  const isCrossMonthProjection = monthKey !== checkingMonthKey;
   const projectedCheckingEom = roundCents(
     checkingBalance +
       remainingPaychecksInMonth -
       unpaidFixedBillsRemaining -
+      postSnapshotPaidBillOutflows -
       unpaidCashSinkingOutflows -
       renewalUncoveredCashDue -
       postSnapshotUnlinkedSpend
   );
   const projectedEomBankBalance = roundCents(projectedCheckingEom + savingsBalance);
+
+  // Quick-Win #1: Safe-to-Spend Daily & Until-Next-Payday Allowance
+  const { year: mYear, month: mNum } = parseMonthKey(monthKey);
+  const totalDaysInMonth = daysInMonth(mYear, mNum);
+  const isCurrentMonth = monthKey === todayIso.slice(0, 7);
+  const todayDayNum = Number(todayIso.slice(8, 10)) || 1;
+  const daysLeftInMonth = isCurrentMonth ? Math.max(1, totalDaysInMonth - todayDayNum + 1) : totalDaysInMonth;
+  const futurePaydays = [
+    ...paydayEvents.filter((p) => p.isoDate > todayIso),
+    ...(profile?.incomeStreams || [])
+      .filter((s) => Number(s.amount) > 0)
+      .flatMap((s) => computeStreamPaydaysForMonth(s, shiftMonthKey(monthKey, 1)))
+      .filter((p) => p.isoDate > todayIso)
+  ].sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+  const nextPayday = futurePaydays[0] || null;
+  const daysUntilNextPayday = nextPayday
+    ? Math.max(
+        1,
+        Math.round(
+          (Date.UTC(...nextPayday.isoDate.split("-").map((v, i) => (i === 1 ? Number(v) - 1 : Number(v)))) -
+            Date.UTC(...todayIso.split("-").map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))))) /
+            86400000
+        )
+      )
+    : daysLeftInMonth;
+  const safeToSpend = {
+    totalBuffer: projectedCheckingEom,
+    dailyAllowance: roundCents(Math.max(0, projectedCheckingEom) / daysLeftInMonth),
+    daysLeftInMonth,
+    nextPaydayDate: nextPayday?.isoDate || null,
+    nextPaydayAmount: nextPayday?.amount || 0,
+    nextPaydayMember: nextPayday?.member || null,
+    daysUntilNextPayday,
+    untilPaydayAllowance: roundCents(Math.max(0, projectedCheckingEom) / daysUntilNextPayday),
+    isCrossMonthProjection
+  };
+
+  // Quick-Win #3: Bill-Price-Hike & Anomaly Alerts (compare current paid/override amount vs prior 3-month avg)
+  const billPriceAlerts = [];
+  for (const b of fixedBills) {
+    if (b.isBeforeEffectiveStart) continue;
+    const currentAmt = b.isPaid
+      ? roundCents(b.paidAmount ?? b.effectiveAmount)
+      : b.isReconciledByTx
+      ? roundCents(b.reconciledAmount ?? b.effectiveAmount)
+      : b.hasStatementOverride
+      ? roundCents(b.effectiveAmount)
+      : null;
+    if (currentAmt === null || currentAmt <= 0) continue;
+    const priorAmts = [];
+    for (let offset = 1; offset <= 3; offset++) {
+      const pmKey = shiftMonthKey(monthKey, -offset);
+      const st = billStatuses?.[`${pmKey}_${b.id}`];
+      const val = st?.paidAmount ?? st?.statementOverrideAmount ?? null;
+      if (val !== null && Number(val) > 0) priorAmts.push(Number(val));
+    }
+    if (priorAmts.length === 0) continue;
+    const avg = roundCents(priorAmts.reduce((s, v) => s + v, 0) / priorAmts.length);
+    const delta = roundCents(currentAmt - avg);
+    const pct = avg > 0 ? roundCents((delta / avg) * 100) : 0;
+    if (delta >= 10 || (delta >= 3 && pct >= 12)) {
+      billPriceAlerts.push({
+        billId: b.id,
+        billName: b.name,
+        currentAmt,
+        avgAmt: avg,
+        delta,
+        pct,
+        monthsCompared: priorAmts.length
+      });
+    }
+  }
 
   // Budget limit progress bars
   const capProgress = budgetCaps.map((cap) => {
@@ -764,6 +872,10 @@ export function computeMonthlySummary(state, monthKey, todayIso = "2026-11-27") 
     hasBankBalanceConfigured,
     projectedCheckingEom,
     projectedEomBankBalance,
+    isCrossMonthProjection,
+    postSnapshotPaidBillOutflows,
+    safeToSpend,
+    billPriceAlerts,
     sinkingFundsTotal,
     variableBudgetCapTotal,
     variableActualTotal,
