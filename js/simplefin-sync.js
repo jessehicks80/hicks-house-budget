@@ -216,10 +216,23 @@ export function mapSimplefinPayloadToHousehold(
           : null;
 
       const existingBySf = sfTxId ? existingSfTxById.get(sfTxId) : null;
+      const merchKey = String(catResult.cleanMerchant || rawDesc || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
+      const txCents = Math.round(absAmt * 100);
+      const isoMs = Date.UTC(...isoDate.split("-").map((v, i) => (i === 1 ? Number(v) - 1 : Number(v))));
+      const fuzzyDup = (existingTransactions || []).some((etx) => {
+        if (Math.round(Math.abs(Number(etx.amount) || 0) * 100) !== txCents) return false;
+        const eMerch = String(etx.merchant || etx.description || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
+        if (!merchKey || eMerch !== merchKey) return false;
+        const m = String(etx.date || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (!m) return false;
+        const eMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        return Math.abs(isoMs - eMs) <= 86400000; // ±1 day posting lag between PNC CSV & SimpleFIN
+      });
       if (
         existingBySf ||
         existingFingerprints.has(fpRaw) ||
         existingFingerprints.has(fpClean) ||
+        fuzzyDup ||
         (billMonthKey && existingBillMonthSet.has(billMonthKey))
       ) {
         if (existingBySf && existingBySf.date !== isoDate) {

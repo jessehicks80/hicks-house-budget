@@ -1311,10 +1311,16 @@ export class HouseholdStore {
       return `${ms.monthLabel}: Income $${ms.monthlyIncome.toFixed(2)}, Bills $${ms.fixedBillsTotal.toFixed(2)}, Variable $${ms.variableActualTotal.toFixed(2)}, Tracked $${ms.totalTrackedSpend.toFixed(2)}`;
     });
 
+    const pendingHolds = (Array.isArray(snap.data.profile?.pendingTransactions) ? snap.data.profile.pendingTransactions : [])
+      .filter((p) => !p.isCredit && String(p.date || "").startsWith(this.selectedMonth));
+    const pendingLines = pendingHolds
+      .map((p) => `- ${p.date} | ${p.merchant || p.description} | $${Number(p.amount || 0).toFixed(2)} | ${p.category || "Pending"} | PENDING HOLD`)
+      .join("\n");
+
     const systemContext = [
       "You are the Hicks Household Financial Assistant for Jesse and Laurie (Greenfield, IN).",
       "Be concise, practical, and accurate using ONLY the live household numbers and itemized transactions below.",
-      "When asked about spending in a category, merchant, card, or account, list the matching itemized transactions with dates and amounts, and distinguish [RECURRING BILL] vs [One-time] purchases.",
+      "When asked about spending in a category, merchant, card, or account, show BOTH the Posted subtotal AND any matching PENDING HOLD subtotal, plus the Combined Total.",
       `Month: ${s.monthLabel} (Today: ${snap.todayIso})`,
       `Balances — Checking (Main): $${s.checkingBalance.toFixed(2)}, Savings: $${s.savingsOnlyBalance.toFixed(2)}, Growth: $${s.growthBalance.toFixed(2)}`,
       `Projected Checking (Main) EOM: $${s.projectedCheckingEom.toFixed(2)} (Remaining month deposits: $${s.remainingPaychecksInMonth.toFixed(2)})`,
@@ -1324,12 +1330,58 @@ export class HouseholdStore {
       allBillsList ? `Bills & Reserves: ${allBillsList}` : "No scheduled bills.",
       allCategories ? `Category Totals: ${allCategories}` : "No category spend logged yet.",
       cardSummary ? `Spend by PNC Card: ${cardSummary}` : "",
-      monthTxs ? `Itemized Transactions for ${s.monthLabel}${truncatedNote}:\n${monthTxs}` : `No transactions logged in ${s.monthLabel} yet.`
+      monthTxs ? `Itemized Posted Transactions for ${s.monthLabel}${truncatedNote}:\n${monthTxs}` : `No posted transactions logged in ${s.monthLabel} yet.`,
+      pendingLines ? `Pending Bank Holds (not yet posted):\n${pendingLines}` : ""
     ]
       .filter(Boolean)
       .join("\n");
 
     return this.adapter.askGemini(cleanQ, systemContext);
+  }
+
+  async removeDuplicateTransactions() {
+    const txs = Array.isArray(this.data.transactions) ? [...this.data.transactions] : [];
+    const dayMs = (iso) => {
+      const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+      return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : 0;
+    };
+    const score = (tx) =>
+      (tx.cardLast4 ? 4 : 0) +
+      (tx.source === "csv_import" ? 3 : 0) +
+      (tx.source === "simplefin_sync" ? 2 : 0) +
+      (tx.linkedBillId ? 1 : 0);
+
+    // Prefer keeping highest-quality record (with PNC card / CSV exact date)
+    txs.sort((a, b) => score(b) - score(a) || String(a.date || "").localeCompare(String(b.date || "")));
+
+    const kept = [];
+    const deletedIds = [];
+    for (const tx of txs) {
+      const cents = Math.round(Math.abs(Number(tx.amount) || 0) * 100);
+      const merch = String(tx.merchant || tx.description || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
+      const tMs = dayMs(tx.date);
+      const isDup = kept.some((k) => {
+        if (k.id === tx.id) return true;
+        const kCents = Math.round(Math.abs(Number(k.amount) || 0) * 100);
+        if (kCents !== cents) return false;
+        const kMerch = String(k.merchant || k.description || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
+        if (!merch || merch !== kMerch) return false;
+        const kMs = dayMs(k.date);
+        return Math.abs(tMs - kMs) <= 86400000; // within ±1 calendar day (SimpleFIN vs CSV posting lag)
+      });
+      if (isDup) {
+        deletedIds.push(tx.id);
+      } else {
+        kept.push(tx);
+      }
+    }
+
+    if (deletedIds.length === 0) return { removedCount: 0 };
+    this.data.transactions = kept;
+    const ops = deletedIds.map((id) => ({ kind: "deleteTransaction", id }));
+    await this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+    this._notify();
+    return { removedCount: deletedIds.length };
   }
 
   async updateSimplefinProxyUrl(proxyUrl) {

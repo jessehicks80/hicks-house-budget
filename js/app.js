@@ -1946,6 +1946,9 @@ function renderTransactionsView(snapshot) {
           }</p>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button type="button" class="btn btn-sm tap-target" id="btn-ledger-dedupe" title="Remove duplicate transactions created by overlapping SimpleFIN syncs and CSV imports (±1 day)">
+            ${icon("check", 15)} <span>Remove Duplicates</span>
+          </button>
           <button type="button" class="btn btn-sm tap-target" id="btn-ledger-scope">
             ${ledgerScopeMode === "MONTH" ? `Scope: ${snapshot.summary.monthLabel} (Show All)` : "Scope: All Months (Filter Month)"}
           </button>
@@ -2069,6 +2072,14 @@ function renderTransactionsView(snapshot) {
     </div>
   `;
 
+  container.querySelector("#btn-ledger-dedupe")?.addEventListener("click", async () => {
+    const res = await store.removeDuplicateTransactions();
+    if (res.removedCount > 0) {
+      showToast(`Removed ${res.removedCount} duplicate transaction${res.removedCount === 1 ? "" : "s"}!`);
+    } else {
+      showToast("No duplicate transactions found!");
+    }
+  });
   container.querySelector("#btn-ledger-scope")?.addEventListener("click", () => {
     ledgerScopeMode = ledgerScopeMode === "MONTH" ? "ALL" : "MONTH";
     renderTransactionsView(store.getSnapshot());
@@ -4193,7 +4204,7 @@ function openSyncModal(triggerEl = null) {
         Firestore Path: <code class="mono-num">households/${escapeHtml(syncStatus.householdId || "hicks-household-greenfield")}</code>
       </div>
       <div style="margin-top:6px;font-size:0.78rem;color:var(--text-secondary)">
-        Build: <code>v42</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>${syncStatus.originStorageInfo ? ` • Origin: <code>${syncStatus.originStorageInfo.totalKb} KB (${syncStatus.originStorageInfo.keyCount} keys)</code>` : ""}
+        Build: <code>v43</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>${syncStatus.originStorageInfo ? ` • Origin: <code>${syncStatus.originStorageInfo.totalKb} KB (${syncStatus.originStorageInfo.keyCount} keys)</code>` : ""}
         ${syncStatus.lastCloudWriteAt ? ` • Last Saved: <code>${escapeHtml(syncStatus.lastCloudWriteAt.slice(11, 19))} UTC</code>` : ""}
         ${syncStatus.lastCloudReadAt ? ` • Last Verified Read: <code>${escapeHtml(syncStatus.lastCloudReadAt.slice(11, 19))} UTC</code>` : ""}
       </div>
