@@ -224,7 +224,26 @@ function upgradeHouseholdDataSchema(incoming) {
     });
   }
 
-  return { state: incoming, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, removedDuplicateBillIds, updatedTransactions };
+  let didRestoreXp = false;
+  if (incoming.profile.settings.xpRestoreV38 !== true) {
+    const g = incoming.profile.gamification;
+    if ((g.xpTotal || 0) < 113) {
+      g.xpTotal = 113;
+      g.xpByMember = {
+        Jesse: Math.max(Number(g.xpByMember?.Jesse) || 0, 113),
+        Laurie: Number(g.xpByMember?.Laurie) || 0
+      };
+      const recent = Array.isArray(g.recentEvents) ? g.recentEvents : [];
+      g.recentEvents = [
+        { member: "Jesse", label: "Restored XP (Level 3.5)", xp: 113, date: "2026-12-20" },
+        ...recent
+      ].slice(0, 15);
+    }
+    incoming.profile.settings.xpRestoreV38 = true;
+    didRestoreXp = true;
+  }
+
+  return { state: incoming, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, didRestoreXp, removedDuplicateBillIds, updatedTransactions };
 }
 
 export class HouseholdStore {
@@ -245,7 +264,7 @@ export class HouseholdStore {
 
     this.adapter = new HouseholdSyncAdapter(
       (incomingData, source = "local_boot") => {
-        const { state, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, removedDuplicateBillIds, updatedTransactions } =
+        const { state, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, didRestoreXp, removedDuplicateBillIds, updatedTransactions } =
           upgradeHouseholdDataSchema(incomingData);
         this.data = state;
 
@@ -265,7 +284,7 @@ export class HouseholdStore {
             this.data.transactions
               .filter((t) => String(t.id).startsWith("tx-seed-"))
               .forEach((item) => ops.push({ kind: "setTransaction", item }));
-          } else if (didUpgradeIncome || didCleanupCards) {
+          } else if (didUpgradeIncome || didCleanupCards || didRestoreXp) {
             needsProfile = true;
           }
           if (removedDuplicateBillIds?.length) {
