@@ -4089,6 +4089,18 @@ function openSyncModal(triggerEl = null) {
       <div style="margin-top:6px;color:var(--text-secondary)">
         Firestore Path: <code class="mono-num">households/${escapeHtml(syncStatus.householdId || "hicks-household-greenfield")}</code>
       </div>
+      <div style="margin-top:6px;font-size:0.78rem;color:var(--text-secondary)">
+        Build: <code>v36</code> • Local Cache: <code>${syncStatus.localStorageBytes ? `${Math.round(syncStatus.localStorageBytes / 1024)} KB` : "—"}</code>
+        ${syncStatus.lastCloudWriteAt ? ` • Last Saved: <code>${escapeHtml(syncStatus.lastCloudWriteAt.slice(11, 19))} UTC</code>` : ""}
+        ${syncStatus.lastCloudReadAt ? ` • Last Verified Read: <code>${escapeHtml(syncStatus.lastCloudReadAt.slice(11, 19))} UTC</code>` : ""}
+      </div>
+      ${
+        syncStatus.lastCloudReadBalances
+          ? `<div style="margin-top:6px;font-size:0.78rem;color:var(--text-secondary)">
+              Server Balances: <code class="mono-num">Chk ${usd(syncStatus.lastCloudReadBalances.checking)} • Sav ${usd(syncStatus.lastCloudReadBalances.savings)} • Grw ${usd(syncStatus.lastCloudReadBalances.growth)}</code>
+            </div>`
+          : ""
+      }
       ${
         syncStatus.lastError && syncStatus.mode !== "unauthorized"
           ? `<div style="margin-top:8px;color:var(--accent-alert)">${escapeHtml(syncStatus.lastError)}</div>`
@@ -4391,17 +4403,22 @@ async function bootstrap() {
   });
 
   await store.init();
-  const bootCheckin = await store.checkInToday("Daily App Open");
-  if (bootCheckin?.awardedXp > 0) {
-    setTimeout(() => {
-      launchCelebrationConfetti();
-      showToast(
-        bootCheckin.graceUsed
-          ? `Welcome back! Weekend Grace saved your streak (+${bootCheckin.awardedXp} XP • 🔥 ${bootCheckin.gamification.streak}d)`
-          : `Daily Check-In +${bootCheckin.awardedXp} XP! Streak: 🔥 ${bootCheckin.gamification.streak}d`
-      );
-    }, 650);
-  }
+
+  // Wait for initial cloud auth/snapshot sync BEFORE running automatic daily check-in,
+  // so boot-time XP never sets LOCAL_DIRTY_FLAG and overwrites newer Firestore data.
+  store.adapter.waitForInitialCloudSync(6000).then(async () => {
+    const bootCheckin = await store.checkInToday("Daily App Open");
+    if (bootCheckin?.awardedXp > 0) {
+      setTimeout(() => {
+        launchCelebrationConfetti();
+        showToast(
+          bootCheckin.graceUsed
+            ? `Welcome back! Weekend Grace saved your streak (+${bootCheckin.awardedXp} XP • 🔥 ${bootCheckin.gamification.streak}d)`
+            : `Daily Check-In +${bootCheckin.awardedXp} XP! Streak: 🔥 ${bootCheckin.gamification.streak}d`
+        );
+      }, 650);
+    }
+  });
 
   const params = new URLSearchParams(window.location.search);
   if (params.get("tab") && ["dashboard", "bills", "transactions", "importer"].includes(params.get("tab"))) {

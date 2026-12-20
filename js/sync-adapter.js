@@ -54,6 +54,17 @@ export class HouseholdSyncAdapter {
     this.unauthorizedEmail = null;
     this.lastError = null;
     this.pendingWriteWarning = null;
+    this.localStorageError = null;
+    this.lastCloudReadAt = null;
+    this.lastCloudWriteAt = null;
+    this.lastCloudReadBalances = null;
+    this.lastCloudWriteBalances = null;
+    this.localStorageBytes = 0;
+    this._writeQueue = Promise.resolve();
+    this._writeSeq = 0;
+    this._latestCompletedWriteSeq = 0;
+    this._initialCloudSyncDone = false;
+    this._cloudReadyWaiters = [];
     this.fb = null;
     this._sdkPromise = null;
     this.authUnsubscribe = null;
@@ -101,15 +112,57 @@ export class HouseholdSyncAdapter {
     }
   }
 
+  _summarizeBalances(profile) {
+    const accounts = Array.isArray(profile?.bankAccounts) ? profile.bankAccounts : [];
+    const pick = (id, type) => {
+      const a = accounts.find((x) => x.id === id || x.type === type);
+      return a ? Number(a.balance || 0) : 0;
+    };
+    return {
+      checking: pick("acct-checking", "checking"),
+      savings: pick("acct-savings", "savings"),
+      growth: pick("acct-growth", "growth"),
+      updatedAt: profile?.updatedAt || null
+    };
+  }
+
+  _markInitialCloudSyncDone() {
+    if (this._initialCloudSyncDone) return;
+    this._initialCloudSyncDone = true;
+    const waiters = this._cloudReadyWaiters.splice(0);
+    waiters.forEach((fn) => {
+      try { fn(); } catch { /* noop */ }
+    });
+  }
+
+  waitForInitialCloudSync(timeoutMs = 6000) {
+    if (this._initialCloudSyncDone || !isFirebaseConfigured()) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      this._cloudReadyWaiters.push(done);
+      setTimeout(done, timeoutMs);
+    });
+  }
+
   saveLocalState(state, markDirty = true) {
     try {
       if (markDirty) localStorage.setItem(LOCAL_DIRTY_FLAG, "1");
     } catch { /* ignore */ }
     try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state));
+      const serialized = JSON.stringify(state);
+      this.localStorageBytes = serialized.length;
+      localStorage.setItem(LOCAL_STORAGE_KEY, serialized);
+      this.localStorageError = null;
       if (this.channel) this.channel.postMessage({ type: "STATE_UPDATED" });
     } catch (err) {
-      this.pendingWriteWarning = "Local browser storage is full — clear old backups or reduce PFP image size.";
+      this.localStorageError = `Local browser storage is full (${err?.name || "QuotaExceededError"}) — clear old backups or reduce PFP image size.`;
       console.warn("Local storage write warning:", err);
     }
   }
@@ -135,6 +188,7 @@ export class HouseholdSyncAdapter {
 
   _emitStatus(extra = {}) {
     if (this.onStatusChange) {
+      const combinedWarning = this.pendingWriteWarning || this.localStorageError || null;
       this.onStatusChange({
         mode: this.mode,
         configured: isFirebaseConfigured(),
@@ -144,7 +198,13 @@ export class HouseholdSyncAdapter {
         authUser: this.authUser,
         unauthorizedEmail: this.unauthorizedEmail,
         lastError: this.lastError,
-        pendingWriteWarning: this.pendingWriteWarning,
+        pendingWriteWarning: combinedWarning,
+        localStorageError: this.localStorageError,
+        localStorageBytes: this.localStorageBytes,
+        lastCloudReadAt: this.lastCloudReadAt,
+        lastCloudWriteAt: this.lastCloudWriteAt,
+        lastCloudReadBalances: this.lastCloudReadBalances,
+        lastCloudWriteBalances: this.lastCloudWriteBalances,
         ...extra
       });
     }
@@ -273,6 +333,7 @@ export class HouseholdSyncAdapter {
       if (this.mode !== "unauthorized") {
         this.mode = "signed_out";
       }
+      this._markInitialCloudSyncDone();
       this._emitStatus();
       return;
     }
@@ -314,12 +375,37 @@ export class HouseholdSyncAdapter {
 
     try {
       const localSnapshot = this.loadLocalState();
-      const rootSnap = await fsMod.getDoc(householdRef);
+      const rootSnap = fsMod.getDocFromServer
+        ? await fsMod.getDocFromServer(householdRef).catch(() => fsMod.getDoc(householdRef))
+        : await fsMod.getDoc(householdRef);
 
       if (!rootSnap.exists()) {
         await this.migrateStateToFirebase(localSnapshot, false);
-      } else if (wasDirtyOffline) {
-        await this.migrateStateToFirebase(localSnapshot, false);
+      } else {
+        const remoteData = rootSnap.data() || {};
+        this.lastCloudReadAt = new Date().toISOString();
+        this.lastCloudReadBalances = this._summarizeBalances(remoteData.profile);
+
+        if (wasDirtyOffline) {
+          const localUpdatedAt = String(localSnapshot?.profile?.updatedAt || "");
+          const remoteUpdatedAt = String(remoteData?.profile?.updatedAt || "");
+          const remoteIsStrictlyNewer =
+            remoteUpdatedAt && localUpdatedAt && remoteUpdatedAt > localUpdatedAt;
+
+          if (remoteIsStrictlyNewer) {
+            // Protect newer cloud state from being clobbered by a stale local dirty flag
+            console.warn("Skipping stale offline flush because Firestore is newer:", {
+              localUpdatedAt,
+              remoteUpdatedAt
+            });
+            try { localStorage.removeItem(LOCAL_DIRTY_FLAG); } catch { /* ignore */ }
+            const merged = { ...localSnapshot, profile: { ...localSnapshot.profile, ...(remoteData.profile || {}) } };
+            this.saveLocalState(merged, false);
+            this.onRemoteStateChange(merged, "firestore_profile");
+          } else {
+            await this.migrateStateToFirebase(localSnapshot, false);
+          }
+        }
       }
       if (wasDirtyOffline) {
         this._subscribeRealtime();
@@ -332,6 +418,8 @@ export class HouseholdSyncAdapter {
       }
       this._subscribeRealtime();
       this._emitStatus();
+    } finally {
+      this._markInitialCloudSyncDone();
     }
   }
 
@@ -414,9 +502,12 @@ export class HouseholdSyncAdapter {
           if (snap.exists()) {
             const live = this.loadLocalState();
             const data = snap.data();
+            this.lastCloudReadAt = new Date().toISOString();
+            this.lastCloudReadBalances = this._summarizeBalances(data.profile);
             live.profile = { ...live.profile, ...(data.profile || {}) };
             this.saveLocalState(live, false);
             this.onRemoteStateChange({ ...live }, "firestore_profile");
+            this._emitStatus();
           }
         },
         onSnapErr
@@ -483,25 +574,46 @@ export class HouseholdSyncAdapter {
     this.saveLocalState(nextState, true);
     if (!isConnected) return;
 
+    const mySeq = ++this._writeSeq;
     const { fsMod, db, householdRef } = this.fb;
     const hId = HOUSEHOLD_SETTINGS.householdId;
+    const shouldVerifyProfileReadback =
+      !patch ||
+      patch.type === "full" ||
+      patch.type === "profile" ||
+      (patch.type === "profileField" && patch.field === "bankAccounts") ||
+      (patch.type === "atomicBatch" && Array.isArray(patch.ops) && patch.ops.some((op) => op.kind === "profileFields"));
 
-    try {
-      if (!patch || patch.type === "full") {
-        await this.migrateStateToFirebase(nextState, true);
-        return;
-      }
+    const runWrite = async () => {
+      try {
+        if (!patch || patch.type === "full") {
+          await this.migrateStateToFirebase(nextState, true);
+          this._latestCompletedWriteSeq = Math.max(this._latestCompletedWriteSeq, mySeq);
+          return;
+        }
 
-      if (patch.type === "profileField" && patch.field) {
-        const cleanVal = sanitizeForFirestore(patch.value);
-        try {
-          await fsMod.updateDoc(householdRef, {
-            [`profile.${patch.field}`]: cleanVal,
-            "profile.updatedAt": new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            updatedByEmail: this.authUser.email
-          });
-        } catch {
+        if (patch.type === "profileField" && patch.field) {
+          const cleanVal = sanitizeForFirestore(patch.value);
+          const nowIso = new Date().toISOString();
+          try {
+            await fsMod.updateDoc(householdRef, {
+              [`profile.${patch.field}`]: cleanVal,
+              "profile.updatedAt": nowIso,
+              updatedAt: nowIso,
+              updatedByEmail: this.authUser.email
+            });
+          } catch {
+            await fsMod.setDoc(
+              householdRef,
+              sanitizeForFirestore({
+                profile: nextState.profile,
+                updatedAt: nowIso,
+                updatedByEmail: this.authUser.email
+              }),
+              { merge: true }
+            );
+          }
+        } else if (patch.type === "profile") {
           await fsMod.setDoc(
             householdRef,
             sanitizeForFirestore({
@@ -511,68 +623,80 @@ export class HouseholdSyncAdapter {
             }),
             { merge: true }
           );
+        } else if (patch.type === "obligation" && patch.item) {
+          await fsMod.setDoc(fsMod.doc(db, "households", hId, "obligations", patch.item.id), sanitizeForFirestore(patch.item));
+        } else if (patch.type === "deleteObligation" && patch.id) {
+          await fsMod.deleteDoc(fsMod.doc(db, "households", hId, "obligations", patch.id));
+        } else if (patch.type === "billStatus" && patch.key) {
+          const ref = fsMod.doc(db, "households", hId, "billStatuses", patch.key);
+          if (patch.item) await fsMod.setDoc(ref, sanitizeForFirestore(patch.item));
+          else await fsMod.deleteDoc(ref);
+        } else if (patch.type === "transaction" && patch.item) {
+          await fsMod.setDoc(fsMod.doc(db, "households", hId, "transactions", patch.item.id), sanitizeForFirestore(patch.item));
+        } else if (patch.type === "deleteTransaction" && patch.id) {
+          await fsMod.deleteDoc(fsMod.doc(db, "households", hId, "transactions", patch.id));
+        } else if (patch.type === "atomicBatch" && Array.isArray(patch.ops)) {
+          const builders = [];
+          patch.ops.forEach((op) => {
+            if (op.kind === "profileFields") {
+              const payload = sanitizeForFirestore({
+                profile: nextState.profile,
+                updatedAt: new Date().toISOString(),
+                updatedByEmail: this.authUser.email
+              });
+              builders.push((b) => b.set(householdRef, payload, { merge: true }));
+            } else if (op.kind === "setObligation") {
+              const data = sanitizeForFirestore(op.item);
+              builders.push((b) => b.set(fsMod.doc(db, "households", hId, "obligations", op.item.id), data));
+            } else if (op.kind === "deleteObligation") {
+              builders.push((b) => b.delete(fsMod.doc(db, "households", hId, "obligations", op.id)));
+            } else if (op.kind === "setBillStatus") {
+              const data = sanitizeForFirestore(op.item);
+              builders.push((b) => b.set(fsMod.doc(db, "households", hId, "billStatuses", op.key), data));
+            } else if (op.kind === "deleteBillStatus") {
+              builders.push((b) => b.delete(fsMod.doc(db, "households", hId, "billStatuses", op.key)));
+            } else if (op.kind === "setTransaction") {
+              const data = sanitizeForFirestore(op.item);
+              builders.push((b) => b.set(fsMod.doc(db, "households", hId, "transactions", op.item.id), data));
+            } else if (op.kind === "deleteTransaction") {
+              builders.push((b) => b.delete(fsMod.doc(db, "households", hId, "transactions", op.id)));
+            }
+          });
+          await commitChunkedOps(fsMod, db, builders);
         }
-      } else if (patch.type === "profile") {
-        await fsMod.setDoc(
-          householdRef,
-          sanitizeForFirestore({
-            profile: nextState.profile,
-            updatedAt: new Date().toISOString(),
-            updatedByEmail: this.authUser.email
-          }),
-          { merge: true }
-        );
-      } else if (patch.type === "obligation" && patch.item) {
-        await fsMod.setDoc(fsMod.doc(db, "households", hId, "obligations", patch.item.id), sanitizeForFirestore(patch.item));
-      } else if (patch.type === "deleteObligation" && patch.id) {
-        await fsMod.deleteDoc(fsMod.doc(db, "households", hId, "obligations", patch.id));
-      } else if (patch.type === "billStatus" && patch.key) {
-        const ref = fsMod.doc(db, "households", hId, "billStatuses", patch.key);
-        if (patch.item) await fsMod.setDoc(ref, sanitizeForFirestore(patch.item));
-        else await fsMod.deleteDoc(ref);
-      } else if (patch.type === "transaction" && patch.item) {
-        await fsMod.setDoc(fsMod.doc(db, "households", hId, "transactions", patch.item.id), sanitizeForFirestore(patch.item));
-      } else if (patch.type === "deleteTransaction" && patch.id) {
-        await fsMod.deleteDoc(fsMod.doc(db, "households", hId, "transactions", patch.id));
-      } else if (patch.type === "atomicBatch" && Array.isArray(patch.ops)) {
-        const builders = [];
-        patch.ops.forEach((op) => {
-          if (op.kind === "profileFields") {
-            const payload = sanitizeForFirestore({
-              profile: nextState.profile,
-              updatedAt: new Date().toISOString(),
-              updatedByEmail: this.authUser.email
-            });
-            builders.push((b) => b.set(householdRef, payload, { merge: true }));
-          } else if (op.kind === "setObligation") {
-            const data = sanitizeForFirestore(op.item);
-            builders.push((b) => b.set(fsMod.doc(db, "households", hId, "obligations", op.item.id), data));
-          } else if (op.kind === "deleteObligation") {
-            builders.push((b) => b.delete(fsMod.doc(db, "households", hId, "obligations", op.id)));
-          } else if (op.kind === "setBillStatus") {
-            const data = sanitizeForFirestore(op.item);
-            builders.push((b) => b.set(fsMod.doc(db, "households", hId, "billStatuses", op.key), data));
-          } else if (op.kind === "deleteBillStatus") {
-            builders.push((b) => b.delete(fsMod.doc(db, "households", hId, "billStatuses", op.key)));
-          } else if (op.kind === "setTransaction") {
-            const data = sanitizeForFirestore(op.item);
-            builders.push((b) => b.set(fsMod.doc(db, "households", hId, "transactions", op.item.id), data));
-          } else if (op.kind === "deleteTransaction") {
-            builders.push((b) => b.delete(fsMod.doc(db, "households", hId, "transactions", op.id)));
+
+        if (shouldVerifyProfileReadback) {
+          this.lastCloudWriteAt = new Date().toISOString();
+          this.lastCloudWriteBalances = this._summarizeBalances(nextState.profile);
+          if (fsMod.getDocFromServer) {
+            try {
+              const serverSnap = await fsMod.getDocFromServer(householdRef);
+              if (serverSnap.exists()) {
+                this.lastCloudReadAt = new Date().toISOString();
+                this.lastCloudReadBalances = this._summarizeBalances(serverSnap.data()?.profile);
+              }
+            } catch { /* ignore readback network hiccup */ }
           }
-        });
-        await commitChunkedOps(fsMod, db, builders);
+        }
+
+        this.pendingWriteWarning = null;
+        this._latestCompletedWriteSeq = Math.max(this._latestCompletedWriteSeq, mySeq);
+        if (this._latestCompletedWriteSeq >= this._writeSeq) {
+          localStorage.removeItem(LOCAL_DIRTY_FLAG);
+        }
+        this._emitStatus();
+      } catch (err) {
+        this.saveLocalState(nextState, true);
+        const code = String(err?.code || err?.message || "sync-error");
+        this.pendingWriteWarning = `Cloud save failed (${code.slice(0, 72)}) — saved locally on this device.`;
+        this._emitStatus();
+        console.warn("Firestore sync write queued locally:", err);
       }
-      this.pendingWriteWarning = null;
-      localStorage.removeItem(LOCAL_DIRTY_FLAG);
-      this._emitStatus();
-    } catch (err) {
-      this.saveLocalState(nextState, true);
-      const code = String(err?.code || err?.message || "sync-error");
-      this.pendingWriteWarning = `Cloud save failed (${code.slice(0, 48)}) — saved locally on this device.`;
-      this._emitStatus();
-      console.warn("Firestore sync write queued locally:", err);
-    }
+    };
+
+    const nextInQueue = this._writeQueue.then(runWrite, runWrite);
+    this._writeQueue = nextInQueue;
+    await nextInQueue;
   }
 
   async migrateStateToFirebase(stateToUpload, reconcileDeletions = false) {
@@ -619,6 +743,17 @@ export class HouseholdSyncAdapter {
     }
 
     await commitChunkedOps(fsMod, db, builders);
+    this.lastCloudWriteAt = new Date().toISOString();
+    this.lastCloudWriteBalances = this._summarizeBalances(stateToUpload.profile);
+    if (fsMod.getDocFromServer) {
+      try {
+        const serverSnap = await fsMod.getDocFromServer(householdRef);
+        if (serverSnap.exists()) {
+          this.lastCloudReadAt = new Date().toISOString();
+          this.lastCloudReadBalances = this._summarizeBalances(serverSnap.data()?.profile);
+        }
+      } catch { /* ignore readback network hiccup */ }
+    }
     this.pendingWriteWarning = null;
     localStorage.removeItem(LOCAL_DIRTY_FLAG);
     this._emitStatus();

@@ -244,46 +244,40 @@ export class HouseholdStore {
     this.listeners = new Set();
 
     this.adapter = new HouseholdSyncAdapter(
-      (incomingData) => {
+      (incomingData, source = "local_boot") => {
         const { state, didUpgradeIncome, didUpgradeUtilities, didCleanupCards, removedDuplicateBillIds, updatedTransactions } =
           upgradeHouseholdDataSchema(incomingData);
         this.data = state;
-        if (didUpgradeUtilities && !this._didRunUtilityUpgrade) {
-          this._didRunUtilityUpgrade = true;
-          const ops = [
-            { kind: "profileFields" },
-            ...this.data.obligations
+
+        // NEVER mark local dirty or fire writes during local_boot while Firebase Auth is still loading!
+        // Only persist schema migrations once live Firestore data has arrived (or when Firebase is unconfigured).
+        const isPreAuthLocalBoot = source === "local_boot" && this.syncStatus?.configured;
+        if (!isPreAuthLocalBoot) {
+          const ops = [];
+          let needsProfile = false;
+          if (didUpgradeUtilities && !this._didRunUtilityUpgrade) {
+            this._didRunUtilityUpgrade = true;
+            needsProfile = true;
+            this.data.obligations
               .filter((o) => o.id === "bill-ninestar-electric" || o.id === "bill-centerpoint-gas")
-              .map((item) => ({ kind: "setObligation", item })),
-            ...Object.entries(this.data.billStatuses).map(([key, item]) => ({ kind: "setBillStatus", key, item })),
-            ...this.data.transactions
+              .forEach((item) => ops.push({ kind: "setObligation", item }));
+            Object.entries(this.data.billStatuses).forEach(([key, item]) => ops.push({ kind: "setBillStatus", key, item }));
+            this.data.transactions
               .filter((t) => String(t.id).startsWith("tx-seed-"))
-              .map((item) => ({ kind: "setTransaction", item }))
-          ];
-          this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
-        } else if (didUpgradeIncome) {
-          this.adapter.persistStateChange(this.data, {
-            type: "profileField",
-            field: "incomeStreams",
-            value: this.data.profile.incomeStreams
-          });
-        }
-        if (didCleanupCards) {
-          this.adapter.persistStateChange(this.data, {
-            type: "profileField",
-            field: "pncCards",
-            value: this.data.profile.pncCards
-          });
-        }
-        if (removedDuplicateBillIds?.length) {
-          removedDuplicateBillIds.forEach((dupId) => {
-            this.adapter.persistStateChange(this.data, { type: "deleteObligation", id: dupId });
-          });
-        }
-        if (updatedTransactions?.length) {
-          updatedTransactions.forEach((tx) => {
-            this.adapter.persistStateChange(this.data, { type: "transaction", item: tx });
-          });
+              .forEach((item) => ops.push({ kind: "setTransaction", item }));
+          } else if (didUpgradeIncome || didCleanupCards) {
+            needsProfile = true;
+          }
+          if (removedDuplicateBillIds?.length) {
+            removedDuplicateBillIds.forEach((dupId) => ops.push({ kind: "deleteObligation", id: dupId }));
+          }
+          if (updatedTransactions?.length) {
+            updatedTransactions.forEach((tx) => ops.push({ kind: "setTransaction", item: tx }));
+          }
+          if (needsProfile) ops.unshift({ kind: "profileFields" });
+          if (ops.length > 0 && source !== "local_boot") {
+            this.adapter.persistStateChange(this.data, { type: "atomicBatch", ops });
+          }
         }
         this._notify();
       },
