@@ -247,7 +247,7 @@ function upgradeHouseholdDataSchema(incoming) {
   }
 
   let didReworkCategories = false;
-  if (incoming.profile.settings.categorySchemaVersion !== 2) {
+  if (incoming.profile.settings.categorySchemaVersion !== 3) {
     incoming.obligations = (incoming.obligations || []).map((ob) => {
       if (ob.id === "cap-dining-movies" || ob.category === "Dining Out & Movie Nights") {
         return {
@@ -263,11 +263,11 @@ function upgradeHouseholdDataSchema(incoming) {
     if (Array.isArray(incoming.transactions)) {
       incoming.transactions = incoming.transactions.map((tx) => {
         const desc = tx.description || tx.merchant || "";
-        const catRes = categorizeStatementDescription(desc, Math.abs(Number(tx.amount) || 0));
+        const catRes = categorizeStatementDescription(desc, Math.abs(Number(tx.amount) || 0), incoming.profile.merchantRules || []);
         const shouldReclassify =
           tx.category === "Dining Out & Movie Nights" ||
-          (tx.category === "Groceries & Household" && catRes.category !== "Groceries & Household") ||
-          (/\bNINE\s*STAR\b/i.test(desc) && tx.category !== "Housing & Utilities");
+          (catRes.matchedRule && tx.category !== catRes.category) ||
+          (tx.category === "Groceries & Household" && catRes.category !== "Groceries & Household");
 
         if (shouldReclassify && !catRes.isExcludedBusiness) {
           const nextTx = {
@@ -283,7 +283,7 @@ function upgradeHouseholdDataSchema(incoming) {
       });
     }
 
-    incoming.profile.settings.categorySchemaVersion = 2;
+    incoming.profile.settings.categorySchemaVersion = 3;
     didReworkCategories = true;
   }
 

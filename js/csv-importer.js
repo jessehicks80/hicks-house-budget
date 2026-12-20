@@ -19,12 +19,12 @@ const KEYWORD_RULES = [
   { pattern: /\b(WASTE\s*MGMT|WASTE\s*MGT|WASTE\s*MANAGEMENT|REPUBLIC\s*SERV)\b/i, category: "Housing & Utilities", cleanMerchant: "Waste Management Trash" },
   { pattern: /\b(VERIZON|VZWRLSS|AT&T|T-?MOBILE|COMCAST|XFINITY|SPECTRUM|METRO\s*FIBER|METRONET)\b/i, category: "Housing & Utilities", cleanMerchant: null },
 
-  // Insurance & Health (incl. pharmacies & medical)
+  // Insurance & Health (incl. pharmacies, medical & orthodontics)
   { pattern: /\b(CONNER\s*INS|CONNER\s*AGENCY)\b/i, category: "Insurance & Health", cleanMerchant: "Conner Insurance (2019 Rogue)" },
-  { pattern: /\b(CVS|WALGREENS|RITE\s*AID|PHARMACY|HANCOCK\s*HEALTH|IU\s*HEALTH|URGENT\s*CARE|DENTAL|DENTIST|OPTOM|EYE\s*CARE|CLINIC|HOSPITAL|MED\s*CENTER|QUEST\s*DIAG|LABCORP)\b/i, category: "Insurance & Health", cleanMerchant: null },
+  { pattern: /\b(ROCHFORD\s*ORTHO\w*|CVS|WALGREENS|RITE\s*AID|PHARMACY|HANCOCK\s*HEALTH|IU\s*HEALTH|URGENT\s*CARE|DENTAL|DENTIST|ORTHODONT\w*|OPTOM|EYE\s*CARE|CLINIC|HOSPITAL|MED\s*CENTER|QUEST\s*DIAG|LABCORP)\b/i, category: "Insurance & Health", cleanMerchant: null },
 
-  // Pets (Bubba, Lylee & Dash)
-  { pattern: /\bCHEWY\b/i, category: "Pets (Bubba, Lylee & Dash)", cleanMerchant: "Chewy" },
+  // Pets (Bubba, Lylee & Dash) — includes "CHWY" bank truncation
+  { pattern: /\b(CHEWY|CHWY)\b/i, category: "Pets (Bubba, Lylee & Dash)", cleanMerchant: "Chewy" },
   { pattern: /\b(PETSMART|PETCO|PET\s*SUPPLIES|TRACTOR\s*SUPPLY\s*PET|VCA\s*ANIMAL|VET|VETERINAR|ANIMAL\s*HOSP|ANIMAL\s*CLINIC)\b/i, category: "Pets (Bubba, Lylee & Dash)", cleanMerchant: null },
 
   // Subscriptions & Streaming
@@ -37,24 +37,24 @@ const KEYWORD_RULES = [
   { pattern: /\bCOSTCO\b.*\bGAS\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: "Costco Gas (2019 Rogue)" },
   { pattern: /\b(SPEEDWAY|SHELL|CASEY'?S|CIRCLE\s*K|GETGO|BP#|BP\s|MARATHON|SUNOCO|EXXON|MOBIL|LOVE'?S|FLYING\s*J|THORNTONS|RACETRAC|WAWA|QUIKTRIP|CHEVRON|TEXACO|PHILLIPS\s*66|CITGO|VALERO|JIFFY\s*LUBE|VALVOLINE|TAKE\s*5\s*OIL|DISCOUNT\s*TIRE|BELLE\s*TIRE|FIRESTONE|AUTOZONE|O'?REILLY|ADVANCE\s*AUTO|NAPA\s*AUTO|CAR\s*WASH|CREW\s*CARWASH|INDIANA\s*BMV|PARKING)\b/i, category: "2019 Nissan Rogue Fuel & Maint.", cleanMerchant: null },
 
-  // Groceries & Household (ONLY real groceries & pantry/bulk stores)
-  { pattern: /\b(KROGER|MEIJER|ALDI|TRADER\s*JOE|FRESH\s*THYME|WHOLE\s*FOODS|NEEDLER'?S|MARKET\s*DISTRICT|SAM'?S\s*CLUB|DOLLAR\s*GENERAL|FAMILY\s*DOLLAR|DOLLAR\s*TREE)\b/i, category: "Groceries & Household", cleanMerchant: null },
+  // Groceries & Household (STRICTLY Kroger, Aldi, Meijer, Costco, Saraga & Dollar Tree household!)
+  { pattern: /\b(KROGER|MEIJER|ALDI|SARAGA|DOLLAR\s*TREE)\b/i, category: "Groceries & Household", cleanMerchant: null },
   { pattern: /\bCOSTCO\b/i, category: "Groceries & Household", cleanMerchant: "Costco Wholesale" },
 
   // Restaurants & Fast Food (checked before Entertainment so "THEATER DISTRICT GRILL" & "ZOO CAFE" match Dining!)
-  { pattern: /\b(MCDONALD'?S|MCDONALDS|CHICK-?FIL-?A|CULVER'?S|WENDY'?S|TACO\s*BELL|BURGER\s*KING|SUBWAY|JIMMY\s*JOHN|JERSEY\s*MIKE|FIREHOUSE\s*SUB|PANERA|CHIPOTLE|QDOBA|MOE'?S\s*SW|PIZZA|DOMINO'?S|PAPA\s*JOHN|LITTLE\s*CAESAR|MARCO'?S\s*PIZZA|PIZZA\s*HUT|JET'?S\s*PIZZA|DOORDASH|UBER\s*EATS|GRUBHUB|POSTMATES|STARBUCKS|DUNKIN|DUTCH\s*BROS|BIGGBY|SCOOTER'?S\s*COFFEE|COFFEE|TEXAS\s*ROADHOUSE|OUTBACK|LONGHORN|OLIVE\s*GARDEN|APPLEBEE'?S|CHILI'?S|CRACKER\s*BARREL|BOB\s*EVANS|RED\s*LOBSTER|RED\s*ROBIN|BUFFALO\s*WILD|BWW|WINGSTOP|DAIRY\s*QUEEN|SONIC\s*DRIVE|ARBY'?S|KFC|POPEYES|RAISING\s*CANE|ZAXBY'?S|PANDA\s*EXPRESS|STEAK\s*'?\s*N\s*SHAKE|WAFFLE\s*HOUSE|IHOP|DENNY'?S|FIVE\s*GUYS|SHAKE\s*SHACK|NOODLES\s*&\s*CO|MOD\s*PIZZA|PENN\s*STATION|WHITE\s*CASTLE|FREDDY'?S|HARDY'?S|HARDEE'?S|JACK\s*IN\s*THE\s*BOX|EL\s*RODEO|CHUY'?S|TAVERNS?|GRILL|BISTRO|DINER|CAFE|BAKERY|RESTAURANT|SUSHI|HIBACHI|THAI|RAMEN|TAQUERIA|BBQ|BARBEQUE|SMOKED|BREWERY|PUB|ICE\s*CREAM|HANDEL'?S|BRUSTER'?S)\b/i, category: "Restaurants & Fast Food", cleanMerchant: null },
+  { pattern: /\b(MCDONALD'?S|MCDONALDS|CHICK-?FIL-?A|CULVER'?S|WENDY'?S|TACO\s*BELL|BURGER\s*KING|SUBWAY|JIMMY\s*JOHN|JERSEY\s*MIKE|FIREHOUSE\s*SUB|PANERA|CHIPOTLE|QDOBA|MOE'?S\s*SW|PIZZA|DOMINO'?S|PAPA\s*JOHN|LITTLE\s*CAESAR|MARCO'?S\s*PIZZA|PIZZA\s*HUT|JET'?S\s*PIZZA|DOORDASH|UBER\s*EATS|GRUBHUB|POSTMATES|STARBUCKS|DUNKIN|DUTCH\s*BROS|BIGGBY|SCOOTER'?S\s*COFFEE|COFFEE|TEXAS\s*ROADHOUSE|OUTBACK|LONGHORN|OLIVE\s*GARDEN|APPLEBEE'?S|CHILI'?S|CRACKER\s*BARREL|BOB\s*EVANS|RED\s*LOBSTER|RED\s*ROBIN|BUFFALO\s*WILD|BWW|WINGSTOP|DAIRY\s*QUEEN|SONIC\s*DRIVE|ARBY'?S|KFC|POPEYES|RAISING\s*CANE|ZAXBY'?S|PANDA\s*EXPRESS|STEAK\s*'?\s*N\s*SHAKE|WAFFLE\s*HOUSE|IHOP|DENNY'?S|FIVE\s*GUYS|SHAKE\s*SHACK|NOODLES\s*&\s*CO|MOD\s*PIZZA|PENN\s*STATION|WHITE\s*CASTLE|FREDDY'?S|HARDY'?S|HARDEE'?S|JACK\s*IN\s*THE\s*BOX|EL\s*RODEO|CHUY'?S|SERO'?S|CHARLESTON'?S|TAVERNS?|GRILL|BISTRO|DINER|CAFE|BAKERY|RESTAURANT|SUSHI|HIBACHI|THAI|RAMEN|TAQUERIA|BBQ|BARBEQUE|SMOKED|BREWERY|PUB|ICE\s*CREAM|HANDEL'?S|BRUSTER'?S)\b/i, category: "Restaurants & Fast Food", cleanMerchant: null },
 
   // Entertainment & Movie Nights (dedicated! Handles "AMC CASTLETON SQUARE 14" etc.)
   { pattern: /\b(AMC\s+(?:[A-Z0-9\s]{0,24}?\d+|THEAT(?:ER|RE)?S?|DINE|CLASSIC|SHOWPLACE)|CINEMARK|FANDANGO|REGAL\s*CIN|MOVIE|THEATRE|THEATER|BOWLING|SKATELAND|TOP\s*GOLF|DAVE\s*&\s*BUSTER|TICKETMASTER|LIVE\s*NATION|STUBHUB|PLAYSTATION|XBOX|NINTENDO|STEAM\s*GAMES|STEAMPOWERED|ROBLOX|ARCADE|ZOO|MUSEUM|CONCERT)\b/i, category: "Entertainment & Movie Nights", cleanMerchant: null },
 
-  // Home & Hardware
-  { pattern: /\b(HOME\s*DEPOT|MENARDS|LOWE'?S|ACE\s*HARDWARE|HARBOR\s*FREIGHT|TRACTOR\s*SUPPLY|SHERWIN[\s-]*WILLIAMS|FLOOR\s*&\s*DECOR)\b/i, category: "Home & Hardware", cleanMerchant: null },
+  // Home & Hardware (House repair / house remodel: Home Depot, Menards, Lowe's)
+  { pattern: /\b((?:THE\s+)?HOME\s*DEPOT|MENARDS|LOWE'?S|ACE\s*HARDWARE|HARBOR\s*FREIGHT|TRACTOR\s*SUPPLY|SHERWIN[\s-]*WILLIAMS|FLOOR\s*&\s*DECOR)\b/i, category: "Home & Hardware", cleanMerchant: null },
 
   // Sinking Funds & Bulk Reserve
   { pattern: /\b(VANSICKLE|LEONHARD)\b/i, category: "Sinking Funds & Bulk Reserve", cleanMerchant: "Vansickle-Leonhard Bulk Beef" },
 
-  // Credit Card Paydown
-  { pattern: /\b(CAPITAL\s*ONE|BEST\s*BUY\s*PMT|BEST\s*BUY\s*CARD|BEST\s*BUY\s*AUTOPAY|DISCOVER\s*E?-?PAY|CHASE\s*CREDIT|CITI\s*CARD|SYNCHRONY)\b/i, category: "Credit Card Paydown", cleanMerchant: null },
+  // Credit Card Paydown (includes MCM)
+  { pattern: /\b(MCM|MIDLAND\s*CREDIT|CAPITAL\s*ONE|BEST\s*BUY\s*PMT|BEST\s*BUY\s*CARD|BEST\s*BUY\s*AUTOPAY|DISCOVER\s*E?-?PAY|CHASE\s*CREDIT|CITI\s*CARD|SYNCHRONY)\b/i, category: "Credit Card Paydown", cleanMerchant: null },
 
   // Shopping & Misc. (general retail, online marketplaces, big-box non-grocery)
   { pattern: /\b(AMZN|AMAZON|AMAZON\.COM|TARGET|WAL-?MART|WM\s*SUPERCENTER|BEST\s*BUY|KOHL'?S|TJ\s*MAXX|TJMAXX|MARSHALLS|ROSS\s*STORES|OLD\s*NAVY|GAP\s*INC|BURLINGTON|HOBBY\s*LOBBY|MICHAELS|BATH\s*&\s*BODY|ULTA|SEPHORA|ETSY|EBAY|PAYPAL|VENMO|CASH\s*APP|ZELLE)\b/i, category: "Shopping & Misc.", cleanMerchant: null }
